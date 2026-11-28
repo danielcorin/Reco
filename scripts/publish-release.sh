@@ -26,7 +26,7 @@ Release options:
   --team-id ID               Override TEAM_ID and the resolved Xcode team.
   --identity IDENTITY        Override DEVELOPER_ID_APPLICATION.
   --notary-profile PROFILE   notarytool Keychain profile for the app and DMG
-                             (default: RecoNotary).
+                             (default: MacAppsNotary).
   --notary-timeout SECONDS   App notarization wait limit (default: 1800).
   --output-dir PATH          Artifact directory (default: dist).
   --publish                  Create the corresponding GitHub Release.
@@ -380,7 +380,7 @@ EXPECTED_VERSION=""
 EXPECTED_BUILD=""
 TEAM_ID="${TEAM_ID:-${DEVELOPMENT_TEAM:-}}"
 IDENTITY="${DEVELOPER_ID_APPLICATION:-${DEVELOPER_IDENTITY:-}}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-RecoNotary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-MacAppsNotary}"
 APPLE_ID="${APPLE_ID:-${NOTARY_APPLE_ID:-}}"
 APPLE_ID_PASSWORD="${APPLE_ID_PASSWORD:-}"
 # Keep the password available to this script without leaking it to unrelated

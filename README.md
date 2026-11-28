@@ -229,8 +229,8 @@ mise trust
 The file uses `APPLE_ID`, `APPLE_ID_PASSWORD`, `DEVELOPER_ID_APPLICATION`, and
 `TEAM_ID`. On the first release, the script validates those values and stores
 the [app-specific password](https://support.apple.com/102654) in the
-`RecoNotary` Keychain profile. Later releases reuse the Keychain profile.
-`NOTARY_PROFILE` defaults to `RecoNotary`, and the older `NOTARY_APPLE_ID`,
+`MacAppsNotary` Keychain profile. Later releases reuse the Keychain profile.
+`NOTARY_PROFILE` defaults to `MacAppsNotary`, and the older `NOTARY_APPLE_ID`,
 `DEVELOPER_IDENTITY`, and `DEVELOPMENT_TEAM` names remain supported.
 
 Before each release, update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in Xcode, then commit and push those changes. Run the full release with:

@@ -20,5 +20,5 @@ Configuration/Local.xcconfig
 # Local development notes
 /prompts.md
 
-# mise-loaded release secrets
+# Release credentials live in Keychain. A stray .env must never be committed.
 /.env

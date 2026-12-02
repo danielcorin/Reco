@@ -148,5 +148,5 @@ load, the legacy values are removed.
 
 The TOML file is intended for ordinary user preferences, not credentials. Store
 secrets in macOS Keychain. Developer signing values remain in the ignored
-`Configuration/Local.xcconfig`, and release credentials remain in Keychain or
-the ignored `.env` file.
+`Configuration/Local.xcconfig`, and release credentials live only in Keychain
+(a `notarytool` profile).

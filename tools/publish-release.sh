@@ -4,36 +4,35 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage:
+Usage (from an app folder; tools/publish-release.sh in the monorepo does the work):
   scripts/publish-release.sh [options]
-  scripts/publish-release.sh /path/to/Reco.app [options]
-  scripts/publish-release.sh --setup-notary-profile PROFILE
+  scripts/publish-release.sh /path/to/App.app [options]
+  scripts/publish-release.sh --setup-notary-profile PROFILE --apple-id APPLE_ID
 
-With no app path, the script performs the complete release workflow: archive a
-universal Release build, export it with Developer ID signing, submit it to
-Apple with notarytool, staple it, create a ZIP and signed/notarized DMG, verify
-them, optionally publish a GitHub Release, then install and launch the verified
-app from /Applications.
+With no app path, the script performs the complete release workflow: run the
+unit test suite (unsigned), archive a universal Release build, Developer
+ID-sign it, notarize it (with notarytool when a notary profile or Apple ID is
+given, the same credentials as the DMG; else through Xcode's upload), staple it, create a ZIP, a signed/notarized DMG, and a dSYMs ZIP for crash
+symbolication, verify them, and optionally publish a GitHub Release.
 
-An existing notarized app path skips the archive/export/app-notarization steps.
+An existing notarized app path skips the test/archive/upload/export steps.
 
 Release options:
   --version VERSION          Assert the configured app version.
   --build BUILD              Assert the configured build number.
-  --project PATH             Xcode project (default: Reco.xcodeproj).
-  --scheme NAME              Xcode scheme (default: Reco).
+  --project PATH             Xcode project (default: the sole .xcodeproj here).
+  --scheme NAME              Xcode scheme (default: the project's base name).
   --configuration NAME       Build configuration (default: Release).
-  --team-id ID               Override TEAM_ID and the resolved Xcode team.
-  --identity IDENTITY        Override DEVELOPER_ID_APPLICATION.
-  --notary-profile PROFILE   notarytool Keychain profile for the app and DMG
-                             (default: MacAppsNotary).
+  --team-id ID               Override TEAM_ID or the resolved DEVELOPMENT_TEAM.
+  --identity IDENTITY        Override DEVELOPER_ID_APPLICATION signing identity.
+  --notary-profile PROFILE   notarytool Keychain profile for the outer DMG.
   --notary-timeout SECONDS   App notarization wait limit (default: 1800).
   --output-dir PATH          Artifact directory (default: dist).
   --publish                  Create the corresponding GitHub Release.
   --repo OWNER/REPO          GitHub repository passed to gh.
   --replace-existing-release Replace assets on an existing release tag.
   --skip-dmg-notarization    Explicitly leave the signed outer DMG unnotarized.
-  --skip-install             Do not replace and relaunch /Applications/Reco.app.
+  --skip-tests               Explicitly skip the pre-archive unit test suite.
   --allow-dirty              Allow a source build from an uncommitted tree.
                              This cannot be combined with --publish.
   --keep-work-dir            Preserve temporary archive/export files.
@@ -42,16 +41,18 @@ Release options:
 Credential setup:
   --setup-notary-profile PROFILE
                              Store an app-specific password in Keychain.
-  --apple-id APPLE_ID        Override APPLE_ID for credential setup. The
-                             password comes from APPLE_ID_PASSWORD when set;
-                             otherwise it is requested with a secure prompt.
+  --apple-id APPLE_ID        Override APPLE_ID for credential setup. The password
+                             comes from APPLE_ID_PASSWORD or a secure prompt.
 
 Environment equivalents:
   APPLE_ID, APPLE_ID_PASSWORD, DEVELOPER_ID_APPLICATION, TEAM_ID,
   NOTARY_PROFILE, NOTARY_TIMEOUT, RELEASE_OUTPUT_DIR, GH_REPO
 
-Legacy environment aliases:
-  NOTARY_APPLE_ID, DEVELOPER_IDENTITY, DEVELOPMENT_TEAM
+Legacy aliases remain supported:
+  DEVELOPER_IDENTITY, DEVELOPMENT_TEAM, NOTARY_APPLE_ID
+
+For DMG notarization, export APPLE_ID, APPLE_ID_PASSWORD, and TEAM_ID, or use a
+NOTARY_PROFILE stored in Keychain. APPLE_ID_PASSWORD is never printed.
 
 The project version and build number must already be committed. --version and
 --build verify those values; they never rewrite or silently override the source.
@@ -71,36 +72,15 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-store_notary_profile() {
-    local profile="$1"
-
-    if [[ -n "$APPLE_ID_PASSWORD" ]]; then
-        echo "Using APPLE_ID_PASSWORD to seed the Keychain profile."
-        xcrun notarytool store-credentials "$profile" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$TEAM_ID" \
-            --password "$APPLE_ID_PASSWORD"
+notarytool_with_auth() {
+    if [[ "$NOTARY_AUTH_MODE" == "profile" ]]; then
+        xcrun notarytool "$@" --keychain-profile "$NOTARY_PROFILE"
     else
-        echo "notarytool will securely prompt for an app-specific password."
-        xcrun notarytool store-credentials "$profile" \
+        xcrun notarytool "$@" \
             --apple-id "$APPLE_ID" \
+            --password "$APPLE_ID_PASSWORD" \
             --team-id "$TEAM_ID"
     fi
-}
-
-ensure_notary_profile() {
-    if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-        return
-    fi
-
-    if [[ -z "$APPLE_ID" || -z "$APPLE_ID_PASSWORD" ]]; then
-        fail "notary profile '$NOTARY_PROFILE' is unavailable; set APPLE_ID and APPLE_ID_PASSWORD or run --setup-notary-profile"
-    fi
-
-    echo "Notary profile '$NOTARY_PROFILE' is unavailable; creating it from release environment variables..."
-    store_notary_profile "$NOTARY_PROFILE"
-    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null || \
-        fail "notary profile '$NOTARY_PROFILE' is unavailable or invalid"
 }
 
 load_build_settings() {
@@ -122,7 +102,12 @@ load_build_settings() {
 build_setting() {
     local wanted="$1"
 
-    awk -F ' = ' -v wanted="$wanted" '
+    awk -F ' = ' -v wanted="$wanted" -v target="$SCHEME" '
+        /^Build settings for action .* and target / {
+            in_target = index($0, "target " target ":") > 0
+            next
+        }
+        !in_target { next }
         {
             key = $1
             sub(/^[[:space:]]+/, "", key)
@@ -199,10 +184,43 @@ find_developer_id_identity() {
     ' <<< "$identities"
 }
 
+plist_array_is_exactly() {
+    local file="$1"
+    local key="$2"
+    local expected="$3"
+    local output values
+
+    output="$("$PLIST_BUDDY" -c "Print :$key" "$file" 2>/dev/null)" || return 1
+    values="$(awk '
+        NR > 1 && $0 !~ /^}/ {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if (length($0) > 0) print
+        }
+    ' <<< "$output")"
+    [[ "$values" == "$expected" ]]
+}
+
+plist_array_contains() {
+    local file="$1"
+    local key="$2"
+    local expected="$3"
+    local output
+
+    output="$("$PLIST_BUDDY" -c "Print :$key" "$file" 2>/dev/null)" || return 1
+    awk -v expected="$expected" '
+        NR > 1 && $0 !~ /^}/ {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 == expected) found = 1
+        }
+        END { exit found ? 0 : 1 }
+    ' <<< "$output"
+}
+
 ensure_release_tree() {
     local dirty
 
-    dirty="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=normal)"
+    # Only this app and the shared tools/ matter; other apps' edits don't block its release.
+    dirty="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=normal -- "$REPO_ROOT" "$TOOLS_DIR")"
     if [[ -n "$dirty" && ( "$PUBLISH" -eq 1 || ( "$BUILD_FROM_SOURCE" -eq 1 && "$ALLOW_DIRTY" -eq 0 ) ) ]]; then
         printf '%s\n' "$dirty" >&2
         fail "the working tree must be clean; commit changes or use --allow-dirty for a non-publishing test build"
@@ -224,28 +242,93 @@ prepare_github_release() {
     [[ "$HEAD_COMMIT" == "$upstream_commit" ]] || \
         fail "the current branch differs from $upstream; push or pull before publishing"
 
-    if [[ -z "$GH_REPOSITORY" ]]; then
-        GH_REPOSITORY="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || \
-            fail "could not resolve the GitHub repository; pass --repo OWNER/REPO"
+    GH_ARGS=()
+    if [[ -n "$GH_REPOSITORY" ]]; then
+        GH_ARGS=(--repo "$GH_REPOSITORY")
     fi
-    [[ -n "$GH_REPOSITORY" ]] || fail "could not resolve the GitHub repository; pass --repo OWNER/REPO"
-    GH_ARGS=(--repo "$GH_REPOSITORY")
 
     RELEASE_EXISTS=0
-    if gh release view "$TAG" "${GH_ARGS[@]}" >/dev/null 2>&1; then
+    if gh release view "$TAG" ${GH_ARGS[@]+"${GH_ARGS[@]}"} >/dev/null 2>&1; then
         RELEASE_EXISTS=1
         [[ "$REPLACE_EXISTING" -eq 1 ]] || \
             fail "GitHub Release $TAG already exists; bump the version or pass --replace-existing-release"
     fi
 }
 
+# Production CloudKit and push checks for an app entitled for CloudKit (skipped otherwise).
+verify_cloudkit_production() {
+    local entitlements_path profile_path profile_plist cloud_environment push_environment sharing_supported
+    entitlements_path="$WORK_DIR/app-entitlements.plist"
+    # --xml: without it, current codesign prints a text dump PlistBuddy cannot read.
+    codesign -d --entitlements - --xml "$APP_PATH" > "$entitlements_path" 2>/dev/null || \
+        fail "could not read the exported app entitlements"
+    if ! "$PLIST_BUDDY" -c 'Print :com.apple.developer.icloud-services' "$entitlements_path" >/dev/null 2>&1; then
+        echo "No CloudKit entitlement; skipping the Production CloudKit checks."
+        return 0
+    fi
+    # The container: app.conf's CLOUD_CONTAINER, else the one the app is entitled for.
+    if [[ -z "$EXPECTED_CLOUD_CONTAINER" ]]; then
+        EXPECTED_CLOUD_CONTAINER="$("$PLIST_BUDDY" -c 'Print :com.apple.developer.icloud-container-identifiers:0' "$entitlements_path" 2>/dev/null)" || \
+            fail "the app is entitled for CloudKit but names no container"
+    fi
+    echo "Checking Production CloudKit for $EXPECTED_CLOUD_CONTAINER..."
+    cloud_environment="$(plist_value com.apple.developer.icloud-container-environment "$entitlements_path")"
+    push_environment="$(plist_value com.apple.developer.aps-environment "$entitlements_path" 2>/dev/null || true)"
+    [[ "$cloud_environment" == "Production" ]] || \
+        fail "the exported app CloudKit environment is $cloud_environment, expected Production"
+    # Push is optional (CloudKit can sync without it); when present it must be production.
+    [[ -z "$push_environment" || "$push_environment" == "production" ]] || \
+        fail "the exported app push environment is $push_environment, expected production"
+    plist_array_is_exactly \
+        "$entitlements_path" \
+        com.apple.developer.icloud-services \
+        CloudKit || fail "the exported app is not entitled for CloudKit"
+    plist_array_is_exactly \
+        "$entitlements_path" \
+        com.apple.developer.icloud-container-identifiers \
+        "$EXPECTED_CLOUD_CONTAINER" || \
+        fail "the exported app does not use only $EXPECTED_CLOUD_CONTAINER"
+    if "$PLIST_BUDDY" -c \
+        'Print :com.apple.developer.icloud-container-development-container-identifiers' \
+        "$entitlements_path" >/dev/null 2>&1; then
+        fail "the Production app unexpectedly includes development CloudKit containers"
+    fi
+
+    if [[ "${REQUIRE_CK_SHARING:-0}" == 1 ]]; then
+        sharing_supported="$(plist_value CKSharingSupported "$APP_PATH/Contents/Info.plist")"
+        [[ "$sharing_supported" == "true" ]] || \
+            fail "the exported app is missing CKSharingSupported=true"
+    fi
+
+    profile_path="$APP_PATH/Contents/embedded.provisionprofile"
+    [[ -f "$profile_path" ]] || \
+        fail "the exported app is missing its Developer ID provisioning profile"
+    profile_plist="$WORK_DIR/developer-id-profile.plist"
+    /usr/bin/openssl smime -verify -inform DER -noverify \
+        -in "$profile_path" > "$profile_plist" 2>/dev/null || \
+        fail "could not decode the Developer ID provisioning profile"
+    [[ "$(plist_value Entitlements:com.apple.developer.icloud-container-environment "$profile_plist")" == "Production" ]] || \
+        fail "the Developer ID profile does not authorize Production CloudKit"
+    if [[ -n "$push_environment" ]]; then
+        [[ "$(plist_value Entitlements:com.apple.developer.aps-environment "$profile_plist")" == "production" ]] || \
+            fail "the Developer ID profile does not authorize production push notifications"
+    fi
+    plist_array_contains \
+        "$profile_plist" \
+        Entitlements:com.apple.developer.icloud-container-identifiers \
+        "$EXPECTED_CLOUD_CONTAINER" || \
+        fail "the Developer ID profile does not authorize $EXPECTED_CLOUD_CONTAINER"
+}
+
 verify_app() {
-    local actual_version actual_build actual_bundle actual_team signature_info executable architectures helper helper_signature
+    local actual_version actual_build actual_bundle actual_team signature_info executable architectures
 
     echo "Verifying exported app..."
+    "$SCRIPT_DIR/verify-no-coverage.sh" "$APP_PATH"
     codesign --verify --deep --strict --verbose=4 "$APP_PATH"
     xcrun stapler validate "$APP_PATH"
     spctl --assess --type execute --verbose=4 "$APP_PATH"
+    verify_cloudkit_production
 
     actual_version="$(plist_value CFBundleShortVersionString "$APP_PATH/Contents/Info.plist")"
     actual_build="$(plist_value CFBundleVersion "$APP_PATH/Contents/Info.plist")"
@@ -254,17 +337,12 @@ verify_app() {
     signature_info="$(codesign -dvvv "$APP_PATH" 2>&1)"
     actual_team="$(awk -F= '/^TeamIdentifier=/ { print $2; exit }' <<< "$signature_info")"
     architectures="$(lipo -archs "$APP_PATH/Contents/MacOS/$executable")"
-    helper="$APP_PATH/Contents/Helpers/reco"
 
     [[ "$actual_version" == "$VERSION" ]] || fail "exported version is $actual_version, expected $VERSION"
     [[ "$actual_build" == "$BUILD_NUMBER" ]] || fail "exported build is $actual_build, expected $BUILD_NUMBER"
     [[ "$actual_bundle" == "$BUNDLE_ID" ]] || fail "exported bundle ID is $actual_bundle, expected $BUNDLE_ID"
     [[ "$actual_team" == "$TEAM_ID" ]] || fail "exported Team ID is $actual_team, expected $TEAM_ID"
     grep -q 'flags=.*runtime' <<< "$signature_info" || fail "the exported app is missing hardened runtime"
-    [[ -x "$helper" ]] || fail "the exported app is missing its reco companion CLI"
-    codesign --verify --strict --verbose=4 "$helper"
-    helper_signature="$(codesign -dvvv "$helper" 2>&1)"
-    grep -q 'flags=.*runtime' <<< "$helper_signature" || fail "the reco companion CLI is missing hardened runtime"
 
     case " $architectures " in
         *" arm64 "*) ;;
@@ -278,21 +356,60 @@ verify_app() {
     echo "Verified $PRODUCT_NAME $VERSION ($BUILD_NUMBER), $architectures."
 }
 
-notarize_app() {
-    local submission_path="$WORK_DIR/$PRODUCT_NAME-app-notarization.zip"
+# Submits a Developer ID-signed app with notarytool, waits, and staples the ticket to it.
+notarize_app_with_notarytool() {
+    local app="$1" zip result status id
+    [[ -n "$app" && -d "$app" ]] || fail "Xcode exported no app to notarize"
+    zip="$WORK_DIR/$(basename "$app" .app)-notarize.zip"
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+    echo "Submitting the app for notarization (waiting up to ${NOTARY_TIMEOUT_SECONDS}s)..."
+    result="$(notarytool_with_auth submit "$zip" --wait --timeout "${NOTARY_TIMEOUT_SECONDS}s" --output-format json)" || true
+    status="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("status",""))' <<< "$result" 2>/dev/null)"
+    id="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("id",""))' <<< "$result" 2>/dev/null)"
+    if [[ "$status" != Accepted ]]; then
+        printf '%s\n' "$result" >&2
+        [[ -n "$id" ]] && notarytool_with_auth log "$id" >&2 || true
+        fail "app notarization ended with status '${status:-unknown}'"
+    fi
+    echo "Notarized (submission $id); stapling the ticket..."
+    xcrun stapler staple "$app"
+    rm -f "$zip"
+}
 
-    echo "Creating app notarization submission..."
-    ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$submission_path"
+wait_for_notarized_export() {
+    local deadline output status elapsed
 
-    echo "Submitting the app for notarization..."
-    xcrun notarytool submit "$submission_path" \
-        --keychain-profile "$NOTARY_PROFILE" \
-        --wait \
-        --timeout "${NOTARY_TIMEOUT_SECONDS}s"
+    deadline=$((SECONDS + NOTARY_TIMEOUT_SECONDS))
+    echo "Waiting for Apple to notarize the app..."
 
-    echo "Stapling the app notarization ticket..."
-    xcrun stapler staple "$APP_PATH"
-    xcrun stapler validate "$APP_PATH"
+    while true; do
+        set +e
+        output="$(xcodebuild \
+            -exportNotarizedApp \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" 2>&1)"
+        status=$?
+        set -e
+
+        if [[ "$status" -eq 0 ]]; then
+            printf '%s\n' "$output"
+            return
+        fi
+
+        if grep -Eq 'processing.*not ready for distribution' <<< "$output"; then
+            if [[ "$SECONDS" -ge "$deadline" ]]; then
+                printf '%s\n' "$output" >&2
+                fail "app notarization did not finish within ${NOTARY_TIMEOUT_SECONDS}s"
+            fi
+            elapsed=$((NOTARY_TIMEOUT_SECONDS - (deadline - SECONDS)))
+            echo "Notarization is still processing (${elapsed}s elapsed); checking again in ${NOTARY_POLL_SECONDS}s..."
+            sleep "$NOTARY_POLL_SECONDS"
+            continue
+        fi
+
+        printf '%s\n' "$output" >&2
+        fail "Xcode could not export the notarized app"
+    done
 }
 
 cleanup() {
@@ -306,94 +423,36 @@ cleanup() {
     fi
 }
 
-install_and_launch_app() {
-    local install_dir="/Applications"
-    local install_path="$install_dir/$PRODUCT_NAME.app"
-    local staging_dir staged_app attempt
-
-    echo "Installing $PRODUCT_NAME in $install_dir..."
-
-    if pgrep -x "$PRODUCT_NAME" >/dev/null; then
-        echo "Closing the running $PRODUCT_NAME app..."
-        osascript -e "tell application \"$PRODUCT_NAME\" to quit" >/dev/null 2>&1 || true
-
-        for ((attempt = 0; attempt < 50; attempt++)); do
-            pgrep -x "$PRODUCT_NAME" >/dev/null || break
-            sleep 0.1
-        done
-
-        if pgrep -x "$PRODUCT_NAME" >/dev/null; then
-            echo "$PRODUCT_NAME did not quit in time; sending SIGTERM..."
-            pkill -TERM -x "$PRODUCT_NAME" || true
-            for ((attempt = 0; attempt < 50; attempt++)); do
-                pgrep -x "$PRODUCT_NAME" >/dev/null || break
-                sleep 0.1
-            done
-        fi
-
-        pgrep -x "$PRODUCT_NAME" >/dev/null && fail "could not stop the running $PRODUCT_NAME app"
-    fi
-
-    staging_dir="$(mktemp -d "$install_dir/.$PRODUCT_NAME-install.XXXXXX")"
-    staged_app="$staging_dir/$PRODUCT_NAME.app"
-    ditto "$APP_PATH" "$staged_app"
-
-    # macOS binds permission grants (TCC) to the code signature. When the
-    # replaced copy was signed differently — a development build, say — its
-    # stale records silently block new permission prompts, so clear them.
-    # Same-signature updates keep their grants and must not be reset.
-    local old_requirement new_requirement service
-    old_requirement="$(codesign -d -r- "$install_path" 2>/dev/null || true)"
-    new_requirement="$(codesign -d -r- "$staged_app" 2>/dev/null || true)"
-
-    rm -rf "$install_path"
-    mv "$staged_app" "$install_path"
-    rmdir "$staging_dir"
-
-    if [[ -n "$old_requirement" && "$old_requirement" != "$new_requirement" ]]; then
-        echo "Code signature changed; clearing stale permission records for $BUNDLE_ID..."
-        for service in Accessibility PostEvent Microphone ScreenCapture; do
-            tccutil reset "$service" "$BUNDLE_ID" >/dev/null 2>&1 || true
-        done
-        echo "Grant $PRODUCT_NAME's permissions again from its menu."
-    fi
-
-    open "$install_path"
-    for ((attempt = 0; attempt < 50; attempt++)); do
-        pgrep -x "$PRODUCT_NAME" >/dev/null && break
-        sleep 0.1
-    done
-    pgrep -x "$PRODUCT_NAME" >/dev/null || fail "$PRODUCT_NAME did not launch"
-    echo "Installed and launched $install_path"
-}
-
 CALLER_PWD="$PWD"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+# shellcheck source=lib/macapp.sh
+source "$SCRIPT_DIR/lib/macapp.sh"
+# REPO_ROOT is the app's folder in the monorepo (scripts/publish-release.sh there sets MACAPP_ROOT).
+macapp_resolve_root || exit 1
+REPO_ROOT="$APP_ROOT"
 PLIST_BUDDY=/usr/libexec/PlistBuddy
 
 APP_PATH=""
-PROJECT="Reco.xcodeproj"
-SCHEME="Reco"
+PROJECT=""
+SCHEME=""
 CONFIGURATION="Release"
 EXPECTED_VERSION=""
 EXPECTED_BUILD=""
 TEAM_ID="${TEAM_ID:-${DEVELOPMENT_TEAM:-}}"
 IDENTITY="${DEVELOPER_ID_APPLICATION:-${DEVELOPER_IDENTITY:-}}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-MacAppsNotary}"
+# The shared notarytool profile for every app (Dan made it once; see tools/README.md).
+NOTARY_PROFILE="${NOTARY_PROFILE-MacAppsNotary}"
 APPLE_ID="${APPLE_ID:-${NOTARY_APPLE_ID:-}}"
 APPLE_ID_PASSWORD="${APPLE_ID_PASSWORD:-}"
-# Keep the password available to this script without leaking it to unrelated
-# child processes. It is passed only to notarytool when seeding Keychain.
-export -n APPLE_ID_PASSWORD
 NOTARY_TIMEOUT_SECONDS="${NOTARY_TIMEOUT:-1800}"
+NOTARY_POLL_SECONDS=20
 GH_REPOSITORY="${GH_REPO:-}"
 OUT_DIR="${RELEASE_OUTPUT_DIR:-dist}"
 SETUP_PROFILE=""
 PUBLISH=0
 REPLACE_EXISTING=0
 SKIP_DMG_NOTARIZATION=0
-INSTALL_APP=1
+SKIP_TESTS=0
 ALLOW_DIRTY=0
 KEEP_WORK_DIR=0
 DRY_RUN=0
@@ -402,6 +461,8 @@ BUILD_SETTINGS=""
 WORK_DIR=""
 HEAD_COMMIT=""
 RELEASE_EXISTS=0
+NOTARY_AUTH_MODE=""
+EXPECTED_CLOUD_CONTAINER="${CLOUD_CONTAINER:-}"
 GH_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -473,8 +534,8 @@ while [[ $# -gt 0 ]]; do
             SKIP_DMG_NOTARIZATION=1
             shift
             ;;
-        --skip-install)
-            INSTALL_APP=0
+        --skip-tests)
+            SKIP_TESTS=1
             shift
             ;;
         --allow-dirty)
@@ -529,6 +590,12 @@ command_exists xcodebuild
 command_exists xcrun
 [[ -x "$PLIST_BUDDY" ]] || fail "PlistBuddy not found"
 
+if [[ -z "$PROJECT" ]]; then
+    PROJECT="$(cd "$REPO_ROOT" && ls -d *.xcodeproj 2>/dev/null | head -n1 || true)"
+    [[ -n "$PROJECT" ]] || fail "no .xcodeproj found in $REPO_ROOT; run 'mise exec -- xcodegen generate' or pass --project"
+fi
+[[ -n "$SCHEME" ]] || SCHEME="${MAC_SCHEME:-$(basename "${PROJECT%.xcodeproj}")}"
+
 case "$PROJECT" in
     /*) PROJECT_PATH="$PROJECT" ;;
     *) PROJECT_PATH="$REPO_ROOT/$PROJECT" ;;
@@ -553,7 +620,18 @@ if [[ -n "$SETUP_PROFILE" ]]; then
         exit 0
     fi
 
-    store_notary_profile "$SETUP_PROFILE"
+    if [[ -n "$APPLE_ID_PASSWORD" ]]; then
+        echo "Using APPLE_ID_PASSWORD from the environment."
+        xcrun notarytool store-credentials "$SETUP_PROFILE" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_ID_PASSWORD" \
+            --team-id "$TEAM_ID"
+    else
+        echo "notarytool will securely prompt for an app-specific password."
+        xcrun notarytool store-credentials "$SETUP_PROFILE" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$TEAM_ID"
+    fi
     echo "Stored and validated notary profile '$SETUP_PROFILE'."
     echo "Use it with: NOTARY_PROFILE='$SETUP_PROFILE' mise exec -- scripts/publish-release.sh --publish"
     exit 0
@@ -585,8 +663,16 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 [[ -n "$IDENTITY" ]] || fail "no Developer ID Application identity found for Team ID $TEAM_ID"
 
-if [[ ( "$BUILD_FROM_SOURCE" -eq 1 || "$SKIP_DMG_NOTARIZATION" -eq 0 ) && -z "$NOTARY_PROFILE" ]]; then
-    fail "--notary-profile or NOTARY_PROFILE is required; use --setup-notary-profile once"
+if [[ "$SKIP_DMG_NOTARIZATION" -eq 0 ]]; then
+    if [[ -n "$NOTARY_PROFILE" ]]; then
+        NOTARY_AUTH_MODE="profile"
+    elif [[ -n "$APPLE_ID" && -n "$APPLE_ID_PASSWORD" ]]; then
+        NOTARY_AUTH_MODE="environment"
+    elif [[ -n "$APPLE_ID" || -n "$APPLE_ID_PASSWORD" ]]; then
+        fail "both APPLE_ID and APPLE_ID_PASSWORD are required for environment-based notarization"
+    else
+        fail "export APPLE_ID and APPLE_ID_PASSWORD, provide --notary-profile/NOTARY_PROFILE, or explicitly pass --skip-dmg-notarization"
+    fi
 fi
 
 case "$OUT_DIR" in
@@ -594,8 +680,15 @@ case "$OUT_DIR" in
     *) OUT_DIR="$REPO_ROOT/$OUT_DIR" ;;
 esac
 
-TAG="v$VERSION"
+TAG="${RELEASE_TAG_PREFIX-$APP_NAME-}v$VERSION"
 ensure_release_tree
+
+# A public app (app.conf: PUBLIC_REPO) is released from its own repository, where its source and
+# tags live.
+if [[ "$PUBLISH" -eq 1 && -n "${PUBLIC_REPO:-}" && -z "$GH_REPOSITORY" ]]; then
+    [[ "$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)" == *"$PUBLIC_REPO"* ]] || \
+        fail "$APP_NAME is published to $PUBLIC_REPO; release it with tools/public.sh release $APP_NAME"
+fi
 
 if [[ "$PUBLISH" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
     prepare_github_release
@@ -605,28 +698,43 @@ echo "Release plan"
 if [[ "$BUILD_FROM_SOURCE" -eq 1 ]]; then
     echo "  Source:       $PROJECT_PATH ($SCHEME, $CONFIGURATION)"
 else
-    echo "  Source:       $APP_PATH (archive and app notarization skipped)"
+    echo "  Source:       $APP_PATH (archive/upload skipped)"
 fi
 echo "  Product:      $PRODUCT_NAME $VERSION ($BUILD_NUMBER)"
 echo "  Bundle ID:    $BUNDLE_ID"
 echo "  Team ID:      $TEAM_ID"
 echo "  Identity:     $IDENTITY"
 echo "  Architectures: arm64 + x86_64 required"
+if [[ "$BUILD_FROM_SOURCE" -eq 1 ]]; then
+    if [[ "$SKIP_TESTS" -eq 1 ]]; then
+        echo "  Tests:        explicitly skipped"
+    else
+        echo "  Tests:        unsigned unit test suite before archiving"
+    fi
+    echo "  dSYMs:        $PRODUCT_NAME-$VERSION-dSYMs.zip"
+else
+    echo "  Tests:        skipped (prebuilt app; no source build)"
+    echo "  dSYMs:        unavailable (prebuilt app; no archive)"
+fi
+if [[ "$BUILD_FROM_SOURCE" -eq 1 ]]; then
+    if [[ -n "$NOTARY_AUTH_MODE" ]]; then
+        echo "  App:          exported locally, notarized and stapled with notarytool"
+    else
+        echo "  App:          notarized through Xcode's upload (needs Xcode's account session)"
+    fi
+fi
 if [[ "$SKIP_DMG_NOTARIZATION" -eq 1 ]]; then
     echo "  DMG:          signed; notarization explicitly skipped"
-else
+elif [[ "$NOTARY_AUTH_MODE" == "profile" ]]; then
     echo "  DMG:          signed and notarized with profile '$NOTARY_PROFILE'"
+else
+    echo "  DMG:          signed and notarized with environment credentials"
 fi
 echo "  Output:       $OUT_DIR"
 if [[ "$PUBLISH" -eq 1 ]]; then
     echo "  GitHub:       publish $TAG${GH_REPOSITORY:+ to $GH_REPOSITORY}"
 else
     echo "  GitHub:       package only"
-fi
-if [[ "$INSTALL_APP" -eq 1 ]]; then
-    echo "  Install:      replace and launch /Applications/$PRODUCT_NAME.app"
-else
-    echo "  Install:      skipped"
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -638,65 +746,119 @@ for command in ditto find grep hdiutil lipo mktemp plutil shasum spctl; do
     command_exists "$command"
 done
 
-if [[ "$INSTALL_APP" -eq 1 ]]; then
-    for command in open osascript pgrep pkill; do
-        command_exists "$command"
-    done
-fi
-
-if [[ "$BUILD_FROM_SOURCE" -eq 1 || "$SKIP_DMG_NOTARIZATION" -eq 0 ]]; then
-    echo "Validating notary profile '$NOTARY_PROFILE'..."
-    ensure_notary_profile
+if [[ "$SKIP_DMG_NOTARIZATION" -eq 0 ]]; then
+    if [[ "$NOTARY_AUTH_MODE" == "profile" ]]; then
+        echo "Validating notary profile '$NOTARY_PROFILE'..."
+    else
+        echo "Validating notarization credentials from the environment..."
+    fi
+    notarytool_with_auth history >/dev/null || fail "notarization credentials are unavailable or invalid"
 fi
 
 TMP_BASE="${TMPDIR:-/tmp}"
 TMP_BASE="${TMP_BASE%/}"
-WORK_DIR="$(mktemp -d "$TMP_BASE/reco-release.XXXXXX")"
+WORK_DIR="$(mktemp -d "$TMP_BASE/xcode-release.XXXXXX")"
 trap cleanup EXIT
 
 if [[ "$BUILD_FROM_SOURCE" -eq 1 ]]; then
     ARCHIVE_PATH="$WORK_DIR/$PRODUCT_NAME-$VERSION.xcarchive"
-    EXPORT_PATH="$WORK_DIR/exported"
+    UPLOAD_PATH="$WORK_DIR/upload"
+    EXPORT_PATH="$WORK_DIR/notarized"
     EXPORT_OPTIONS="$WORK_DIR/ExportOptions.plist"
 
+    # With notarytool credentials (the DMG's), the app is exported locally and notarized with
+    # notarytool too, so no Xcode account session is needed (Xcode's upload step can't load
+    # its account's credentials from a command-line process). Without them, Xcode uploads it.
+    if [[ -n "$NOTARY_AUTH_MODE" ]]; then APP_NOTARIZER=notarytool; else APP_NOTARIZER=xcode; fi
     plutil -create xml1 "$EXPORT_OPTIONS"
-    "$PLIST_BUDDY" -c 'Add :destination string export' "$EXPORT_OPTIONS"
+    if [[ "$APP_NOTARIZER" == notarytool ]]; then
+        "$PLIST_BUDDY" -c 'Add :destination string export' "$EXPORT_OPTIONS"
+    else
+        "$PLIST_BUDDY" -c 'Add :destination string upload' "$EXPORT_OPTIONS"
+    fi
     "$PLIST_BUDDY" -c 'Add :method string developer-id' "$EXPORT_OPTIONS"
     "$PLIST_BUDDY" -c 'Add :signingCertificate string Developer ID Application' "$EXPORT_OPTIONS"
-    "$PLIST_BUDDY" -c 'Add :signingStyle string manual' "$EXPORT_OPTIONS"
+    "$PLIST_BUDDY" -c 'Add :signingStyle string automatic' "$EXPORT_OPTIONS"
     "$PLIST_BUDDY" -c "Add :teamID string $TEAM_ID" "$EXPORT_OPTIONS"
+
+    # A scheme with no testable targets has nothing to run (xcodebuild test would fail).
+    scheme_file="$PROJECT_PATH/xcshareddata/xcschemes/$SCHEME.xcscheme"
+    if [[ "$SKIP_TESTS" -eq 0 && -f "$scheme_file" ]] && ! grep -q '<TestableReference' "$scheme_file"; then
+        echo "The $SCHEME scheme has no tests; skipping the unit test suite."
+        SKIP_TESTS=2
+    fi
+    if [[ "$SKIP_TESTS" -eq 0 ]]; then
+        echo "Running the unit test suite (unsigned)..."
+        xcodebuild \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$WORK_DIR/tests" \
+            CODE_SIGNING_ALLOWED=NO \
+            test || fail "the test suite failed; fix the tests before releasing (or pass --skip-tests)"
+    elif [[ "$SKIP_TESTS" -eq 1 ]]; then
+        echo "warning: skipping the unit test suite (--skip-tests)"
+    fi
 
     echo "Archiving $PRODUCT_NAME $VERSION ($BUILD_NUMBER)..."
     xcodebuild "${XCODE_CONTEXT[@]}" \
         -destination 'generic/platform=macOS' \
         -archivePath "$ARCHIVE_PATH" \
-        ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO archive
+        -allowProvisioningUpdates \
+        ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO \
+        archive
 
-    echo "Exporting the Developer ID-signed app..."
-    xcodebuild \
-        -exportArchive \
-        -archivePath "$ARCHIVE_PATH" \
-        -exportPath "$EXPORT_PATH" \
-        -exportOptionsPlist "$EXPORT_OPTIONS"
+    "$SCRIPT_DIR/verify-no-coverage.sh" "$ARCHIVE_PATH/Products/Applications/$PRODUCT_NAME.app"
 
+    if [[ "$APP_NOTARIZER" == notarytool ]]; then
+        echo "Developer ID-signing the app..."
+        xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS" \
+            -allowProvisioningUpdates
+        notarize_app_with_notarytool "$(find "$EXPORT_PATH" -maxdepth 1 -type d -name '*.app' -print -quit)"
+    else
+        echo "Developer ID-signing and uploading the app to Apple..."
+        xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$UPLOAD_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS" \
+            -allowProvisioningUpdates
+
+        wait_for_notarized_export
+    fi
     APP_PATH="$(find "$EXPORT_PATH" -maxdepth 1 -type d -name '*.app' -print -quit)"
     [[ -n "$APP_PATH" && -d "$APP_PATH" ]] || fail "Xcode exported no app at $EXPORT_PATH"
-    notarize_app
 fi
 
 verify_app
-"$SCRIPT_DIR/verify-no-coverage.sh" "$APP_PATH"
 
 mkdir -p "$OUT_DIR"
 ZIP_NAME="$PRODUCT_NAME-$VERSION-macOS.zip"
 DMG_NAME="$PRODUCT_NAME-$VERSION-macOS.dmg"
+DSYM_NAME="$PRODUCT_NAME-$VERSION-dSYMs.zip"
 CHECKSUM_NAME=SHA256SUMS.txt
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 DMG_PATH="$OUT_DIR/$DMG_NAME"
-rm -f "$ZIP_PATH" "$DMG_PATH" "$OUT_DIR/$CHECKSUM_NAME"
+DSYM_PATH="$OUT_DIR/$DSYM_NAME"
+rm -f "$ZIP_PATH" "$DMG_PATH" "$DSYM_PATH" "$OUT_DIR/$CHECKSUM_NAME"
+CHECKSUM_FILES=("$ZIP_NAME" "$DMG_NAME")
+RELEASE_ASSETS=("$ZIP_PATH" "$DMG_PATH")
 
 echo "Creating $ZIP_NAME..."
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
+
+# The dSYMs match the shipped binary UUID and only exist in the fresh archive.
+if [[ "$BUILD_FROM_SOURCE" -eq 1 ]]; then
+    [[ -d "$ARCHIVE_PATH/dSYMs" ]] || fail "the archive contains no dSYMs: $ARCHIVE_PATH"
+    echo "Creating $DSYM_NAME..."
+    ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH/dSYMs" "$DSYM_PATH"
+    CHECKSUM_FILES+=("$DSYM_NAME")
+    RELEASE_ASSETS+=("$DSYM_PATH")
+fi
 
 STAGING_DIR="$WORK_DIR/dmg-root"
 mkdir -p "$STAGING_DIR"
@@ -717,9 +879,7 @@ codesign --verify --verbose=4 "$DMG_PATH"
 
 if [[ "$SKIP_DMG_NOTARIZATION" -eq 0 ]]; then
     echo "Submitting the DMG for notarization..."
-    xcrun notarytool submit "$DMG_PATH" \
-        --keychain-profile "$NOTARY_PROFILE" \
-        --wait
+    notarytool_with_auth submit "$DMG_PATH" --wait
     xcrun stapler staple "$DMG_PATH"
     xcrun stapler validate "$DMG_PATH"
     spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
@@ -729,33 +889,30 @@ fi
 
 (
     cd "$OUT_DIR"
-    shasum -a 256 "$ZIP_NAME" "$DMG_NAME" > "$CHECKSUM_NAME"
+    shasum -a 256 "${CHECKSUM_FILES[@]}" > "$CHECKSUM_NAME"
     shasum -a 256 -c "$CHECKSUM_NAME"
 )
 
 echo "Created:"
-echo "  $ZIP_PATH"
-echo "  $DMG_PATH"
+for asset in "${RELEASE_ASSETS[@]}"; do
+    echo "  $asset"
+done
 echo "  $OUT_DIR/$CHECKSUM_NAME"
 
 if [[ "$PUBLISH" -eq 1 ]]; then
     if [[ "$RELEASE_EXISTS" -eq 1 ]]; then
         gh release upload "$TAG" \
-            "$ZIP_PATH" "$DMG_PATH" "$OUT_DIR/$CHECKSUM_NAME" \
-            --clobber "${GH_ARGS[@]}"
+            "${RELEASE_ASSETS[@]}" "$OUT_DIR/$CHECKSUM_NAME" \
+            --clobber ${GH_ARGS[@]+"${GH_ARGS[@]}"}
     else
         gh release create "$TAG" \
-            "$ZIP_PATH" "$DMG_PATH" "$OUT_DIR/$CHECKSUM_NAME" \
+            "${RELEASE_ASSETS[@]}" "$OUT_DIR/$CHECKSUM_NAME" \
             --target "$HEAD_COMMIT" \
             --title "$PRODUCT_NAME $VERSION" \
             --generate-notes \
-            "${GH_ARGS[@]}"
+            ${GH_ARGS[@]+"${GH_ARGS[@]}"}
     fi
 
-    RELEASE_URL="$(gh release view "$TAG" "${GH_ARGS[@]}" --json url --jq .url)"
+    RELEASE_URL="$(gh release view "$TAG" ${GH_ARGS[@]+"${GH_ARGS[@]}"} --json url --jq .url)"
     echo "Published GitHub Release $TAG: $RELEASE_URL"
-fi
-
-if [[ "$INSTALL_APP" -eq 1 ]]; then
-    install_and_launch_app
 fi

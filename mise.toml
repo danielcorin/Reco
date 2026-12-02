@@ -1,3 +1,0 @@
-[env]
-# Load local notarization credentials without exposing their values in mise output.
-_.file = { path = ".env", redact = true }

@@ -1,7 +1,7 @@
 # Reco
 
 <p align="center">
-  <img src="Reco/Assets.xcassets/AppIcon.appiconset/RecoIcon-256.png" width="128" height="128" alt="Reco app icon">
+  <img src="Reco/Reco/Assets.xcassets/AppIcon.appiconset/RecoIcon-256.png" width="128" height="128" alt="Reco app icon">
 </p>
 
 Reco is a minimal macOS menu bar transcription app. Hold a configurable global shortcut to record a connected microphone, system audio, or both; release it to transcribe the captured audio, and Reco copies and pastes the result into the active app. Reco discovers connected microphones automatically and prefers the Mac's built-in microphone unless you choose another input. Double-tap the shortcut to latch recording on, then press it once to stop.
@@ -29,7 +29,10 @@ I made Reco using a few different coding agent tools and LLMs.
 
 ## Build
 
-1. Clone the repository and open `Reco.xcodeproj`.
+The app is in the `Reco/` folder; `tools/` beside it holds build and release scripts shared
+with my other apps. Run the commands below from `Reco/`.
+
+1. Clone the repository and open `Reco/Reco.xcodeproj`.
 2. Copy `Configuration/Local.xcconfig.example` to `Configuration/Local.xcconfig`.
 3. Set `DEVELOPMENT_TEAM` to your Apple Developer Team ID and choose a unique `PRODUCT_BUNDLE_IDENTIFIER`.
 4. Select the Reco scheme and run the app.
@@ -162,11 +165,11 @@ reco vocab path
 ```
 
 Only word pairs are stored, never transcripts. See the
-[configuration guide](docs/Configuration.md#vocabulary) for details.
+[configuration guide](Reco/docs/Configuration.md#vocabulary) for details.
 
 ## Configuration and CLI
 
-See the [configuration guide](docs/Configuration.md) for the complete schema,
+See the [configuration guide](Reco/docs/Configuration.md) for the complete schema,
 path rules, CLI behavior, direct-edit workflow, and migration details.
 
 Reco uses a human-readable TOML file for runtime configuration:
@@ -208,38 +211,32 @@ reco config reload
 Every command accepts `--json`. `set` validates values before an atomic write;
 setting a key to its built-in default removes that override. The configuration
 file is for non-secret user preferences. Credentials belong in Keychain, and
-build/signing configuration remains in `Configuration/Local.xcconfig` or the
-ignored `.env` file.
+build/signing configuration remains in `Configuration/Local.xcconfig`.
 
 ## Publishing a release
 
-The release script reads the version, build number, and bundle ID from the resolved Xcode settings. It prefers signing details from the release environment and falls back to the ignored `Configuration/Local.xcconfig`; no real Apple team ID or credentials are stored in the repository.
+The release script is `tools/publish-release.sh`, shared with my other apps;
+`scripts/publish-release.sh` runs it for Reco. It reads the version, build
+number, and bundle ID from the resolved Xcode settings and the signing team
+from the ignored `Configuration/Local.xcconfig`; no real Apple team ID or
+credentials are stored in the repository.
 
-Copy the release environment template, fill in your Apple credentials and
-repository, then trust the committed [mise](https://mise.jdx.dev/)
-configuration once:
+Store your notarization credentials in the Keychain once. The command prompts
+for an [app-specific password](https://support.apple.com/102654), so it never
+lands in a file or an argument:
 
 ```sh
-cp .env.example .env
-$EDITOR .env
-mise trust
+scripts/publish-release.sh --setup-notary-profile MacAppsNotary --apple-id you@example.com
 ```
-
-`mise exec --` loads the ignored `.env` and redacts its values from mise output.
-The file uses `APPLE_ID`, `APPLE_ID_PASSWORD`, `DEVELOPER_ID_APPLICATION`, and
-`TEAM_ID`. On the first release, the script validates those values and stores
-the [app-specific password](https://support.apple.com/102654) in the
-`MacAppsNotary` Keychain profile. Later releases reuse the Keychain profile.
-`NOTARY_PROFILE` defaults to `MacAppsNotary`, and the older `NOTARY_APPLE_ID`,
-`DEVELOPER_IDENTITY`, and `DEVELOPMENT_TEAM` names remain supported.
 
 Before each release, update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in Xcode, then commit and push those changes. Run the full release with:
 
 ```sh
-mise exec -- scripts/publish-release.sh --publish
+scripts/publish-release.sh --dry-run    # inspect the release plan
+scripts/publish-release.sh --publish    # build, notarize, and publish
 ```
 
-That command requires a clean branch synchronized with its upstream, creates a universal archive, exports it with Developer ID signing, submits and staples it using the configured `notarytool` Keychain profile, creates the ZIP and DMG, separately notarizes the outer DMG, verifies checksums, creates the GitHub Release, then replaces `/Applications/Reco.app` and launches it. Use `--dry-run` to inspect the resolved plan, `--skip-install` to leave the installed app untouched, or pass an existing notarized `.app` path to skip the archive and app-notarization stages. `--skip-dmg-notarization` is available only as an explicit exception and is not recommended for public releases.
+The publish command requires a clean branch synchronized with its upstream. It runs the unit tests, creates a universal archive, exports it with Developer ID signing, notarizes and staples it with the `notarytool` Keychain profile, creates the ZIP, DMG, and dSYM artifacts, separately notarizes the outer DMG, verifies checksums, and creates the GitHub Release tagged `v<version>`. Pass an existing notarized `.app` path to skip the test, archive, and app-notarization stages. `--skip-dmg-notarization` is available only as an explicit exception and is not recommended for public releases.
 
 ## Permissions and privacy
 
@@ -261,7 +258,7 @@ visible recording overlay, and model execution.
 
 The converted model repository's metadata and NVIDIA base model specify CC BY 4.0, although a sentence in the converted model card says Apache-2.0. Reco conservatively follows CC BY 4.0. Distributors that bundle or mirror the weights should retain attribution and seek clarification from Fluid Inference.
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete notices included with binary distributions.
+See [THIRD_PARTY_NOTICES.md](Reco/THIRD_PARTY_NOTICES.md) for the complete notices included with binary distributions.
 
 ## Contributing and security
 

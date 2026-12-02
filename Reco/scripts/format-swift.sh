@@ -11,6 +11,13 @@ if ! xcrun --find swift-format >/dev/null 2>&1; then
     exit 1
 fi
 
+# --check reports files that are not formatted and changes nothing (the gate uses it).
+CHECK=0
+if [[ "${1:-}" == --check ]]; then
+    CHECK=1
+    shift
+fi
+
 if [[ $# -gt 0 ]]; then
     FILES=("$@")
 else
@@ -25,6 +32,16 @@ if [[ ${#FILES[@]} -eq 0 ]]; then
 fi
 
 cd "$REPO_ROOT"
+if [[ "$CHECK" -eq 1 ]]; then
+    STATUS=0
+    for file in "${FILES[@]}"; do
+        if ! xcrun swift-format format --configuration "$CONFIGURATION" "$file" | cmp -s - "$file"; then
+            echo "not formatted: $file (run scripts/format-swift.sh)" >&2
+            STATUS=1
+        fi
+    done
+    exit "$STATUS"
+fi
 xcrun swift-format format \
     --configuration "$CONFIGURATION" \
     --in-place \

@@ -2,8 +2,9 @@
 
 Menu bar push-to-talk transcription: hold a global shortcut, record the mic and/or system audio, transcribe
 locally with Parakeet TDT 0.6B v3 (FluidAudio, Core ML), and insert the text into the active app. `README.md` and
-`CONTRIBUTING.md` cover setup, build, and release. Reco predates the `new-macos-app` conventions: it commits an
-Xcode-made `.xcodeproj` (no `project.yml`).
+`CONTRIBUTING.md` at the repository root cover setup, build, and release. Reco predates the `new-macos-app`
+conventions: it commits an Xcode-made `.xcodeproj` (no `project.yml`). `scripts/verify.sh` is the gate (formatting,
+unsigned build, unit tests); `scripts/publish-release.sh` wraps the shared `../tools/publish-release.sh`.
 
 ## Text insertion
 - Insertion is insert-then-verify over Accessibility with a paste fallback, so any failure misread as such double

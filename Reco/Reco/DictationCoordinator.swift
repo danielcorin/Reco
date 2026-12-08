@@ -4,6 +4,7 @@ import ApplicationServices
 import Combine
 import CoreGraphics
 import RecoCore
+import SpeechVocabulary
 import SwiftUI
 import os
 

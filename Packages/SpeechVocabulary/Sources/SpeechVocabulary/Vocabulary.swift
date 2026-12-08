@@ -3,13 +3,13 @@ import TOML
 
 /// Where a vocabulary term came from.
 public enum VocabularySource: String, Codable, CaseIterable, Sendable {
-    /// Added explicitly, from the menu or `reco vocab add`.
+    /// Added explicitly, from an app or a CLI.
     case taught
     /// Picked up from a correction made after a dictation.
     case learned
 }
 
-/// A word or phrase Reco listens for, with the spellings the model wrote
+/// A word or phrase to listen for, with the spellings a model wrote
 /// instead. Stored as plain text, so it works with any recognition model.
 public struct VocabularyTerm: Codable, Equatable, Sendable {
     public var text: String
@@ -167,102 +167,7 @@ public struct Vocabulary: Equatable, Sendable {
     }
 }
 
-/// Reads and writes `$XDG_CONFIG_HOME/reco/vocabulary.toml`, beside
-/// `config.toml`, so the vocabulary travels with the rest of the user's
-/// configuration. The app and the CLI both write it; each write rereads the
-/// file first, so neither overwrites the other's changes.
-public struct VocabularyStore: Sendable {
-    public let fileURL: URL
-
-    public init(fileURL: URL = Self.defaultFileURL()) {
-        self.fileURL = fileURL
-    }
-
-    public static func defaultFileURL(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL {
-        AppConfigurationStore.defaultFileURL(environment: environment, homeDirectory: homeDirectory)
-            .deletingLastPathComponent()
-            .appendingPathComponent("vocabulary.toml")
-    }
-
-    /// A missing file means an empty vocabulary.
-    public func load() throws -> Vocabulary {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return Vocabulary() }
-        do {
-            let file = try TOMLDecoder().decode(VocabularyFile.self, from: Data(contentsOf: fileURL))
-            var vocabulary = Vocabulary()
-            for term in file.term {
-                try vocabulary.add(term.text, heard: term.heard, source: term.source)
-            }
-            return vocabulary
-        } catch {
-            throw VocabularyError.invalidFile(path: fileURL.path, reason: String(describing: error))
-        }
-    }
-
-    /// Rereads the file, applies `change`, and writes the result.
-    @discardableResult
-    public func update(_ change: (inout Vocabulary) throws -> Void) throws -> Vocabulary {
-        var vocabulary = try load()
-        let original = vocabulary
-        try change(&vocabulary)
-        if vocabulary != original { try save(vocabulary) }
-        return vocabulary
-    }
-
-    /// Writes a file with only the explanatory header and an example, for
-    /// someone opening the vocabulary to edit by hand.
-    public func writeTemplate() throws {
-        try prepareDirectory()
-        let example = """
-            # Example:
-            # [[term]]
-            # text = "Reco"
-            # heard = ["Rico", "Rekko"]
-            # source = "taught"
-
-            """
-        try write(Data((Self.header + example).utf8))
-    }
-
-    public func save(_ vocabulary: Vocabulary) throws {
-        let fileManager = FileManager.default
-        if vocabulary.isEmpty {
-            if fileManager.fileExists(atPath: fileURL.path) {
-                try fileManager.removeItem(at: fileURL)
-            }
-            return
-        }
-        try prepareDirectory()
-        var data = Data(Self.header.utf8)
-        data.append(try TOMLEncoder().encode(VocabularyFile(term: vocabulary.terms)))
-        try write(data)
-    }
-
-    private static let header = """
-        # Reco vocabulary
-        # Words Reco listens for. `heard` lists spellings the model wrote instead;
-        # Reco replaces them only when the audio supports the term.
-        # source = "taught" (you added it) or "learned" (picked up from your edits).
-        # Manage with `reco vocab`, or edit this file directly.
-
-        """
-
-    private func prepareDirectory() throws {
-        try AppConfigurationStore(
-            fileURL: fileURL.deletingLastPathComponent().appendingPathComponent("config.toml")
-        ).prepareDirectory()
-    }
-
-    private func write(_ data: Data) throws {
-        try data.write(to: fileURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-    }
-}
-
-private struct VocabularyFile: Codable {
+struct VocabularyFile: Codable {
     var term: [VocabularyTerm]
 
     init(term: [VocabularyTerm]) {

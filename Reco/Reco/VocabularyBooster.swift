@@ -1,6 +1,7 @@
 import FluidAudio
 import Foundation
 import RecoCore
+import SpeechVocabulary
 
 /// Where a term in one dictation's word list came from.
 nonisolated enum BoostOrigin: String, Sendable {

@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import RecoCore
+@testable import SpeechVocabulary
 
 final class VocabularyTests: XCTestCase {
     private var directory: URL!
@@ -9,22 +9,22 @@ final class VocabularyTests: XCTestCase {
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        store = VocabularyStore(fileURL: directory.appendingPathComponent("reco/vocabulary.toml"))
+        store = VocabularyStore(fileURL: directory.appendingPathComponent("speech/vocabulary.toml"))
     }
 
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func testDefaultPathSitsBesideConfig() {
+    func testDefaultPathIsSharedSpeechFolder() {
         let url = VocabularyStore.defaultFileURL(
             environment: ["XDG_CONFIG_HOME": "/tmp/xdg"],
             homeDirectory: URL(fileURLWithPath: "/Users/someone")
         )
-        XCTAssertEqual(url.path, "/tmp/xdg/reco/vocabulary.toml")
+        XCTAssertEqual(url.path, "/tmp/xdg/speech/vocabulary.toml")
         let fallback = VocabularyStore.defaultFileURL(
             environment: [:], homeDirectory: URL(fileURLWithPath: "/Users/someone"))
-        XCTAssertEqual(fallback.path, "/Users/someone/.config/reco/vocabulary.toml")
+        XCTAssertEqual(fallback.path, "/Users/someone/.config/speech/vocabulary.toml")
     }
 
     func testAddMergesHeardSpellingsCaseInsensitively() throws {
@@ -78,7 +78,7 @@ final class VocabularyTests: XCTestCase {
         }
         let contents = try String(contentsOf: store.fileURL, encoding: .utf8)
         XCTAssertTrue(contents.contains("[[term]]"), contents)
-        XCTAssertTrue(contents.hasPrefix("# Reco vocabulary"))
+        XCTAssertTrue(contents.hasPrefix("# Speech vocabulary"))
         let attributes = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
 
@@ -95,6 +95,41 @@ final class VocabularyTests: XCTestCase {
             try vocabulary.remove("FluidAudio")
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+
+    func testAbsorbMergesAnAppsOwnFileOnceAndDeletesIt() throws {
+        try store.update { try $0.add("Claude", heard: ["Clawd"]) }
+        let old = VocabularyStore(fileURL: directory.appendingPathComponent("reco/vocabulary.toml"))
+        try old.update { vocabulary in
+            try vocabulary.add("Claude", heard: ["Cloud"])
+            try vocabulary.add("UMAP", heard: ["U map"], source: .learned)
+        }
+
+        XCTAssertTrue(try store.absorb(old.fileURL))
+        XCTAssertEqual(
+            try store.load().terms,
+            [
+                VocabularyTerm(text: "Claude", heard: ["Clawd", "Cloud"]),
+                VocabularyTerm(text: "UMAP", heard: ["U map"], source: .learned),
+            ])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.fileURL.path))
+        XCTAssertFalse(try store.absorb(old.fileURL))
+    }
+
+    func testConcurrentWritersKeepEveryChange() throws {
+        let url = store.fileURL
+        DispatchQueue.concurrentPerform(iterations: 40) { index in
+            _ = try? VocabularyStore(fileURL: url).update { try $0.add("Word\(index)") }
+        }
+        XCTAssertEqual(try store.load().terms.count, 40)
+    }
+
+    func testTemplateNeverReplacesAFile() throws {
+        try store.writeTemplateIfMissing()
+        XCTAssertEqual(try store.load(), Vocabulary())
+        try store.update { try $0.add("Claude") }
+        try store.writeTemplateIfMissing()
+        XCTAssertEqual(try store.load().terms, [VocabularyTerm(text: "Claude")])
     }
 
     func testReadsHandWrittenFileWithDefaults() throws {

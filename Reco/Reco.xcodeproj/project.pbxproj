@@ -17,6 +17,10 @@
 		C0DEC1043001D80200EEF7E8 /* libRecoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC1103001D80200EEF7E8 /* libRecoCore.a */; };
 		C0DEC1053001D80200EEF7E8 /* libRecoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC1103001D80200EEF7E8 /* libRecoCore.a */; };
 		C0DEC1063001D80200EEF7E8 /* libRecoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC1103001D80200EEF7E8 /* libRecoCore.a */; };
+		D5A0C0103001D80200EEF7E8 /* SpeechVocabulary in Frameworks */ = {isa = PBXBuildFile; productRef = D5A0C0203001D80200EEF7E8 /* SpeechVocabulary */; };
+		D5A0C0113001D80200EEF7E8 /* SpeechVocabulary in Frameworks */ = {isa = PBXBuildFile; productRef = D5A0C0213001D80200EEF7E8 /* SpeechVocabulary */; };
+		D5A0C0123001D80200EEF7E8 /* SpeechVocabulary in Frameworks */ = {isa = PBXBuildFile; productRef = D5A0C0223001D80200EEF7E8 /* SpeechVocabulary */; };
+		D5A0C0133001D80200EEF7E8 /* SpeechVocabulary in Frameworks */ = {isa = PBXBuildFile; productRef = D5A0C0233001D80200EEF7E8 /* SpeechVocabulary */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,6 +93,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D5A0C0103001D80200EEF7E8 /* SpeechVocabulary in Frameworks */,
 				C0DEC0DE3001D80200EEF7E8 /* FluidAudio in Frameworks */,
 				C0DEC1003001D80200EEF7E8 /* TOML in Frameworks */,
 				C0DEC1043001D80200EEF7E8 /* libRecoCore.a in Frameworks */,
@@ -99,6 +104,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D5A0C0113001D80200EEF7E8 /* SpeechVocabulary in Frameworks */,
 				C0DEC1013001D80200EEF7E8 /* TOML in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -107,6 +113,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D5A0C0123001D80200EEF7E8 /* SpeechVocabulary in Frameworks */,
 				C0DEC1023001D80200EEF7E8 /* TOML in Frameworks */,
 				C0DEC1053001D80200EEF7E8 /* libRecoCore.a in Frameworks */,
 			);
@@ -116,6 +123,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D5A0C0133001D80200EEF7E8 /* SpeechVocabulary in Frameworks */,
 				C0DEC1033001D80200EEF7E8 /* TOML in Frameworks */,
 				C0DEC1063001D80200EEF7E8 /* libRecoCore.a in Frameworks */,
 			);
@@ -183,6 +191,7 @@
 			packageProductDependencies = (
 				C0DEC0E13001D80200EEF7E8 /* FluidAudio */,
 				C0DEC12D3001D80200EEF7E8 /* TOML */,
+				D5A0C0203001D80200EEF7E8 /* SpeechVocabulary */,
 			);
 			productName = Reco;
 			productReference = B1123EE53001D80200EEF7E8 /* Reco.app */;
@@ -205,6 +214,7 @@
 			name = RecoCore;
 			packageProductDependencies = (
 				C0DEC12F3001D80200EEF7E8 /* TOML */,
+				D5A0C0213001D80200EEF7E8 /* SpeechVocabulary */,
 			);
 			productName = RecoCore;
 			productReference = C0DEC1103001D80200EEF7E8 /* libRecoCore.a */;
@@ -228,6 +238,7 @@
 			name = RecoCLI;
 			packageProductDependencies = (
 				C0DEC1303001D80200EEF7E8 /* TOML */,
+				D5A0C0223001D80200EEF7E8 /* SpeechVocabulary */,
 			);
 			productName = reco;
 			productReference = C0DEC1113001D80200EEF7E8 /* reco */;
@@ -251,6 +262,7 @@
 			name = RecoCoreTests;
 			packageProductDependencies = (
 				C0DEC1313001D80200EEF7E8 /* TOML */,
+				D5A0C0233001D80200EEF7E8 /* SpeechVocabulary */,
 			);
 			productName = RecoCoreTests;
 			productReference = C0DEC1123001D80200EEF7E8 /* RecoCoreTests.xctest */;
@@ -290,6 +302,7 @@
 			mainGroup = B1123EDC3001D80200EEF7E8;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */,
 				C0DEC0E03001D80200EEF7E8 /* XCRemoteSwiftPackageReference "FluidAudio" */,
 				C0DEC12E3001D80200EEF7E8 /* XCRemoteSwiftPackageReference "swift-toml" */,
 			);
@@ -704,6 +717,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/SpeechVocabulary;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		C0DEC0E03001D80200EEF7E8 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -748,6 +768,26 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C0DEC12E3001D80200EEF7E8 /* XCRemoteSwiftPackageReference "swift-toml" */;
 			productName = TOML;
+		};
+		D5A0C0203001D80200EEF7E8 /* SpeechVocabulary */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */;
+			productName = SpeechVocabulary;
+		};
+		D5A0C0213001D80200EEF7E8 /* SpeechVocabulary */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */;
+			productName = SpeechVocabulary;
+		};
+		D5A0C0223001D80200EEF7E8 /* SpeechVocabulary */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */;
+			productName = SpeechVocabulary;
+		};
+		D5A0C0233001D80200EEF7E8 /* SpeechVocabulary */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D5A0C0003001D80200EEF7E8 /* XCLocalSwiftPackageReference "../Packages/SpeechVocabulary" */;
+			productName = SpeechVocabulary;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1,6 +1,7 @@
+import SpeechVocabulary
 import SwiftUI
 
-/// One recent fix as the menu shows it.
+/// One recent fix as the menu and the Vocabulary window show it.
 struct VocabularyFixRow: Identifiable, Equatable {
     let id: UUID
     let heard: String
@@ -11,28 +12,54 @@ struct VocabularyFixRow: Identifiable, Equatable {
     let canStopFixing: Bool
 }
 
-/// The menu's Vocabulary section: Teach and Edit actions, then the most recent
-/// fixes, each removable so an optimistic fix that was wrong never repeats.
+extension VocabularyFixRow {
+    @MainActor
+    init(_ fix: PersonalVocabulary.RecentFix, in vocabulary: PersonalVocabulary) {
+        self.init(
+            id: fix.id,
+            heard: fix.correction.heard,
+            corrected: fix.correction.corrected,
+            label: Self.label(for: fix.kind),
+            isRemoved: fix.kind == .forgotten,
+            canStopFixing: vocabulary.canRemoveRule(for: fix)
+        )
+    }
+
+    private static func label(for kind: PersonalVocabulary.RecentFix.Kind) -> String {
+        switch kind {
+        case .applied(.taught): "Taught"
+        case .applied(.learned): "Learned"
+        case .applied(.nearbyText): "Nearby text"
+        case .learned: "New rule"
+        case .forgotten: "Removed"
+        }
+    }
+}
+
+/// The menu's Vocabulary section: the word count and Manage…, then the newest
+/// fixes from the word list, each stoppable so an optimistic fix that was
+/// wrong never repeats. The full list lives in the Vocabulary window.
 struct VocabularySection: View {
     let rows: [VocabularyFixRow]
     let wordCount: Int
     let unavailableReason: String?
-    let onTeach: () -> Void
-    let onEdit: () -> Void
+    let onManage: () -> Void
     let onStopFixing: (UUID) -> Void
     let onRetry: () -> Void
-
-    static let visibleRows = 4
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                MenuSectionHeader(title: "Vocabulary")
+                MenuSectionHeader(title: wordCount == 1 ? "Vocabulary · 1 word" : "Vocabulary · \(wordCount) words")
                 Spacer()
-                headerButton("Teach…", systemImage: "plus", action: onTeach)
-                    .help("Add a word Reco should listen for")
-                headerButton("Edit", systemImage: "square.and.pencil", action: onEdit)
-                    .help("Open vocabulary.toml")
+                Button(action: onManage) {
+                    Label("Manage…", systemImage: "list.bullet")
+                        .font(RecoStyle.Font.caption)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("See and edit every word Reco listens for")
             }
 
             if let unavailableReason {
@@ -49,50 +76,36 @@ struct VocabularySection: View {
             }
 
             if rows.isEmpty {
-                Text(summary)
+                Text("Fixes from your words appear here.")
                     .font(RecoStyle.Font.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(rows.prefix(Self.visibleRows)) { row in
+                    ForEach(rows) { row in
                         FixRowView(row: row, onStopFixing: { onStopFixing(row.id) })
                     }
                 }
             }
         }
     }
-
-    private var summary: String {
-        let words = wordCount == 1 ? "1 word" : "\(wordCount) words"
-        return wordCount == 0
-            ? "Fixes appear here. Reco learns from corrections you make after dictating."
-            : "Listening for \(words). Fixes appear here."
-    }
-
-    private func headerButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(RecoStyle.Font.caption)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-    }
 }
 
-private struct FixRowView: View {
+struct FixRowView: View {
     let row: VocabularyFixRow
     let onStopFixing: () -> Void
     @State private var isHovered = false
 
     private var showsRemove: Bool { row.canStopFixing && isHovered }
 
+    private var pair: Text {
+        Text(row.heard).foregroundStyle(.secondary)
+            + Text("  →  ").foregroundStyle(.tertiary)
+            + Text(row.corrected)
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            (Text(row.heard).foregroundStyle(.secondary)
-                + Text("  →  ").foregroundStyle(.tertiary)
-                + Text(row.corrected))
+            pair
                 .strikethrough(row.isRemoved, color: .secondary)
                 .font(RecoStyle.Font.detail)
                 .lineLimit(1)

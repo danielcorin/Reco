@@ -1,15 +1,18 @@
 import Foundation
 import RecoCore
+import SpeechVocabulary
 
 private struct VocabularyOutput: Encodable {
     var path: String
     var terms: [VocabularyTerm]
 }
 
-/// `reco vocab …` edits vocabulary.toml directly, so it works whether or not
-/// Reco is running; the app rereads the file before every dictation.
+/// `reco vocab …` edits the shared vocabulary.toml directly, so it works
+/// whether or not Reco is running; the app rereads the file before every
+/// dictation.
 func runVocabularyCommand(arguments: [String], json: Bool) throws {
     let store = VocabularyStore()
+    try VocabularyMigration.run(into: store)
     var remaining = arguments[...]
     let action = remaining.popFirst() ?? "list"
 

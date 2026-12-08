@@ -17,7 +17,7 @@ unsigned build, unit tests); `scripts/publish-release.sh` wraps the shared `../t
 ## Context-aware dictation
 - Reads up to 300 characters around the cursor to fix casing, spacing, and trailing punctuation
   (`RecoCore/TranscriptFormatter.swift`), boosts words with FluidAudio CTC rescoring (Parakeet CTC 110M, shared model
-  cache) from `~/.config/reco/vocabulary.toml` plus names near the cursor, and learns `heard` spellings from edits to
+  cache) from the shared `~/.config/speech/vocabulary.toml` (`Packages/SpeechVocabulary`) plus names near the cursor, and learns `heard` spellings from edits to
   the last insertion (in memory only; skips swaps between ordinary dictionary words like their/there).
 - Keep FluidAudio's acoustic "spotter rescue" off: with nearby-text terms it replaced whole phrases with words never
   said, and a wrong word in the draft became a nearby term and was injected again.

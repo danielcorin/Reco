@@ -218,8 +218,8 @@ private let help = """
     $XDG_DATA_HOME/reco/stats.json, falling back to ~/.local/share/reco/stats.json,
     and works while Reco is not running. Only counts are stored, never text.
 
-    vocab manages the words Reco listens for, in vocabulary.toml beside
-    config.toml. A word is swapped in only when the audio supports it; each
+    vocab manages the words Reco listens for, in ~/.config/speech/vocabulary.toml,
+    a word list other speech apps can share. A word is swapped in only when the audio supports it; each
     --heard spelling (what Reco wrote instead) makes that swap more likely.
     Reco also learns heard spellings from corrections you make after dictating.
     Quote phrases: reco vocab add "pull request" --heard "pool request".

@@ -1,5 +1,6 @@
 import RecoCore
 import ServiceManagement
+import SpeechVocabulary
 import SwiftUI
 
 struct MenuContentView: View {
@@ -9,6 +10,7 @@ struct MenuContentView: View {
     @Binding var showMenuBarIcon: Bool
     let configurationError: String?
     let onShowSetup: () -> Void
+    let onShowVocabulary: () -> Void
     @State private var launchAtLogin = false
     @State private var cliInstalled = CLIInstaller.isInstalled
     @State private var copiedLastTranscription = false
@@ -202,7 +204,7 @@ struct MenuContentView: View {
                 AttentionCallout(symbol: "exclamationmark.triangle.fill", title: vocabularyError) {
                     HStack {
                         Spacer()
-                        Button("Edit Vocabulary") { editVocabulary() }
+                        Button("Edit Vocabulary") { vocabulary.openFile() }
                             .controlSize(.small)
                     }
                 }
@@ -328,97 +330,16 @@ struct MenuContentView: View {
 
     private var vocabularySection: some View {
         VocabularySection(
-            rows: vocabulary.recentFixes.map { fix in
-                VocabularyFixRow(
-                    id: fix.id,
-                    heard: fix.correction.heard,
-                    corrected: fix.correction.corrected,
-                    label: Self.label(for: fix.kind),
-                    isRemoved: fix.kind == .forgotten,
-                    canStopFixing: vocabulary.canRemoveRule(for: fix)
-                )
-            },
+            rows: vocabulary.menuFixes.map { VocabularyFixRow($0, in: vocabulary) },
             wordCount: vocabulary.vocabulary.terms.count,
             unavailableReason: {
                 if case .failed(let reason) = coordinator.boostStatus { return reason }
                 return nil
             }(),
-            onTeach: teachWord,
-            onEdit: editVocabulary,
-            onStopFixing: { id in
-                guard let fix = vocabulary.recentFixes.first(where: { $0.id == id }) else { return }
-                vocabulary.removeRule(for: fix)
-            },
+            onManage: onShowVocabulary,
+            onStopFixing: { id in vocabulary.removeRule(forFixWithID: id) },
             onRetry: { coordinator.retryBoostPreparation() }
         )
-    }
-
-    private static func label(for kind: PersonalVocabulary.RecentFix.Kind) -> String {
-        switch kind {
-        case .applied(.taught): "Taught"
-        case .applied(.learned): "Learned"
-        case .applied(.nearbyText): "Nearby text"
-        case .learned: "New rule"
-        case .forgotten: "Removed"
-        }
-    }
-
-    private func teachWord() {
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Teach Reco a word"
-        alert.informativeText =
-            "Reco listens for this word. If it writes something else instead, list those spellings too."
-
-        let word = NSTextField()
-        word.placeholderString = "Word or phrase, like Reco"
-        let heard = NSTextField()
-        heard.placeholderString = "Heard as (optional), like Rico, Rekko"
-        let stack = NSStackView(views: [word, heard])
-        stack.orientation = .vertical
-        stack.spacing = 8
-        stack.frame = NSRect(x: 0, y: 0, width: 260, height: 52)
-        for field in [word, heard] {
-            field.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        }
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Teach")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = word
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let spellings = heard.stringValue
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        do {
-            try vocabulary.teach(word.stringValue, heard: spellings)
-        } catch {
-            let failure = NSAlert()
-            failure.alertStyle = .warning
-            failure.messageText = "Couldn’t add that word"
-            failure.informativeText = error.localizedDescription
-            failure.runModal()
-        }
-    }
-
-    private func editVocabulary() {
-        let url = vocabulary.store.fileURL
-        do {
-            if !FileManager.default.fileExists(atPath: url.path) {
-                try vocabulary.store.writeTemplate()
-            }
-        } catch {
-            NSLog("Reco: couldn’t create the vocabulary file: %@", error.localizedDescription)
-            return
-        }
-        // .toml often has no default app; fall back to TextEdit.
-        let configuration = NSWorkspace.OpenConfiguration()
-        if NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
-            NSWorkspace.shared.open(url)
-        } else if let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
-            NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: configuration)
-        }
     }
 
     // MARK: Footer

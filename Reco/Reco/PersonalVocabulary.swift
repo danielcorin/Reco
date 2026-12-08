@@ -3,11 +3,13 @@ import Combine
 import Foundation
 import NaturalLanguage
 import RecoCore
+import SpeechVocabulary
 
-/// The menu's view of the vocabulary file plus the in-memory list of recent
-/// fixes. The file stays the source of truth: it is reread before every
-/// dictation and every change, so edits from the CLI or a text editor are
-/// never overwritten. Recent fixes hold word pairs only, never transcripts.
+/// Reco's view of the shared vocabulary file plus the in-memory list of
+/// recent fixes. The file stays the source of truth: it is reread before every
+/// dictation and every change, and whenever its folder changes, so edits from
+/// other apps, the CLI, or a text editor show up at once and are never
+/// overwritten. Recent fixes hold word pairs only, never transcripts.
 @MainActor
 final class PersonalVocabulary: ObservableObject {
     struct RecentFix: Identifiable, Equatable {
@@ -33,10 +35,24 @@ final class PersonalVocabulary: ObservableObject {
 
     let store: VocabularyStore
     private static let recentLimit = 8
+    private var watcher: ConfigurationDirectoryWatcher?
 
     init(store: VocabularyStore = VocabularyStore()) {
         self.store = store
+        do {
+            try VocabularyMigration.run(into: store)
+        } catch {
+            NSLog("Reco: couldn’t move the old vocabulary file: %@", error.localizedDescription)
+        }
         reload()
+        watchFile()
+    }
+
+    /// The fixes the menu lists: the newest ones that came from the word list,
+    /// each of which can be stopped. Nearby-text fixes appear only in the
+    /// Vocabulary window.
+    var menuFixes: [RecentFix] {
+        Array(recentFixes.filter { $0.kind != .applied(.nearbyText) }.prefix(3))
     }
 
     @discardableResult
@@ -85,9 +101,7 @@ final class PersonalVocabulary: ObservableObject {
 
     /// A lowercase word the system spelling dictionary knows.
     static func isOrdinaryWord(_ word: String) -> Bool {
-        let checker = NSSpellChecker.shared
-        let misspelled = checker.checkSpelling(of: word, startingAt: 0)
-        return misspelled.location == NSNotFound
+        OrdinaryWords.contains(word)
     }
 
     func recordApplied(_ fixes: [AppliedFix]) {
@@ -134,6 +148,29 @@ final class PersonalVocabulary: ObservableObject {
         return heardRule(for: fix.correction) != nil
     }
 
+    func removeRule(forFixWithID id: UUID) {
+        guard let fix = recentFixes.first(where: { $0.id == id }) else { return }
+        removeRule(for: fix)
+    }
+
+    /// Opens the file in the user's editor, writing a commented template
+    /// first when there is none. `.toml` often has no default app, so
+    /// TextEdit is the fallback.
+    func openFile() {
+        let url = store.fileURL
+        do {
+            try store.writeTemplateIfMissing()
+        } catch {
+            setLoadError(error.localizedDescription)
+            return
+        }
+        if NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+            NSWorkspace.shared.open(url)
+        } else if let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
     /// Removes the heard spelling that produced a fix, so it won't happen again.
     func removeRule(for fix: RecentFix) {
         guard let term = heardRule(for: fix.correction) else { return }
@@ -141,9 +178,49 @@ final class PersonalVocabulary: ObservableObject {
         recentFixes.removeAll { $0.id == fix.id }
     }
 
+    /// Teaches a word, merging into an existing term with the same text.
     func teach(_ text: String, heard: [String]) throws {
-        _ = try store.update { try $0.add(text, heard: heard, source: .taught) }
-        reload()
+        vocabulary = try store.update { try $0.add(text, heard: heard, source: .taught) }
+        setLoadError(nil)
+    }
+
+    /// Replaces a term's heard spellings. A learned term left with none is
+    /// removed, since it exists only for them.
+    func setHeard(_ heard: [String], for term: VocabularyTerm) throws {
+        vocabulary = try store.update { vocabulary in
+            guard let current = vocabulary.term(matching: term.text) else { return }
+            try vocabulary.remove(current.text)
+            if current.source == .taught || !heard.isEmpty {
+                try vocabulary.add(current.text, heard: heard, source: current.source)
+            }
+        }
+        setLoadError(nil)
+    }
+
+    func remove(_ term: VocabularyTerm) {
+        mutate { vocabulary in
+            guard vocabulary.term(matching: term.text) != nil else { return }
+            try vocabulary.remove(term.text)
+        }
+    }
+
+    func removeHeard(_ spelling: String, from term: VocabularyTerm) {
+        mutate { try $0.removeHeard(spelling, from: term.text) }
+    }
+
+    /// Reloads when anything in the file's folder changes: another app or the
+    /// CLI writing it (an atomic rename), or a hand edit.
+    private func watchFile() {
+        let directory = store.fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            watcher = try ConfigurationDirectoryWatcher(directoryURL: directory) { [weak self] in
+                Task { @MainActor [weak self] in self?.reload() }
+            }
+        } catch {
+            NSLog("Reco: couldn’t watch the vocabulary folder: %@", error.localizedDescription)
+        }
     }
 
     private func heardRule(for correction: WordCorrection) -> VocabularyTerm? {

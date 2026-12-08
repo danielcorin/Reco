@@ -87,14 +87,15 @@ means “use defaults.”
 
 ## Vocabulary
 
-Words Reco listens for live in a second file beside the configuration:
+Words Reco listens for live in a word list that other speech apps can share:
 
 ```text
-$XDG_CONFIG_HOME/reco/vocabulary.toml   (default ~/.config/reco/vocabulary.toml)
+$XDG_CONFIG_HOME/speech/vocabulary.toml   (default ~/.config/speech/vocabulary.toml)
 ```
 
-It sits with `config.toml` rather than with the usage stats so that it travels
-with your configuration. The file is optional; a missing file means an empty
+It sits in `~/.config` so that it travels with your configuration. Reco versions
+before the shared list kept it in `~/.config/reco/vocabulary.toml`; Reco merges
+that file into the shared one on first launch and removes it. The file is optional; a missing file means an empty
 vocabulary. Each word is an `[[term]]` table:
 
 | Key | Type | Default | Meaning |
@@ -125,8 +126,8 @@ fix back in a document, Reco removes that spelling. Taught terms change only
 when you change them. Matching is case-insensitive and terms are kept in the
 order they were added.
 
-Manage the file from the menu (**Teach…**, **Edit**), with `reco vocab`, or in
-a text editor:
+Manage the file in the Vocabulary window (the menu's **Manage…**), with
+`reco vocab`, or in a text editor:
 
 ```sh
 reco vocab [list] [--json]

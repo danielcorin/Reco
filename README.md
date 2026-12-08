@@ -143,11 +143,13 @@ use:
   only. On your next dictation, or 90 seconds later, it rereads that span; if you
   swapped one to three words for something that sounds similar, it saves the pair
   as a `heard` spelling and applies it from then on. If you change a learned fix
-  back, Reco forgets it. The **Vocabulary** section of the menu lists recent
-  fixes; hover one (or right-click it) to stop making it.
+  back, Reco forgets it. The **Vocabulary** section of the menu lists the newest
+  fixes from your words; hover one (or right-click it) to stop making it.
+  **Manage…** opens the Vocabulary window, which lists every word with its heard
+  spellings, adds and removes words, and shows all recent fixes.
 
-The vocabulary lives in `vocabulary.toml` beside the configuration file, so it
-travels with your dotfiles and works with any recognition model:
+The vocabulary lives in `~/.config/speech/vocabulary.toml`, a word list other
+speech apps can share, so it travels with your dotfiles and works with any recognition model:
 
 ```toml
 [[term]]

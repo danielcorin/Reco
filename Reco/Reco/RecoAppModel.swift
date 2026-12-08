@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import Foundation
 import RecoCore
+import SpeechVocabulary
 
 @MainActor
 final class RecoAppModel: ObservableObject {
@@ -172,7 +173,8 @@ final class RecoAppModel: ObservableObject {
     }
 }
 
-private final class ConfigurationDirectoryWatcher: @unchecked Sendable {
+/// Calls `onChange` whenever a directory's entries change.
+final class ConfigurationDirectoryWatcher: @unchecked Sendable {
     private let descriptor: Int32
     private let source: DispatchSourceFileSystemObject
 

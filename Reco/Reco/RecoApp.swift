@@ -21,7 +21,8 @@ struct RecoApp: App {
                 vocabulary: model.vocabulary,
                 showMenuBarIcon: showMenuBarIconBinding,
                 configurationError: model.configurationError,
-                onShowSetup: appDelegate.showSetup
+                onShowSetup: appDelegate.showSetup,
+                onShowVocabulary: appDelegate.showVocabulary
             )
         } label: {
             MenuBarLabel(coordinator: model.coordinator)
@@ -50,12 +51,19 @@ private struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = RecoAppModel.shared
     private var firstLaunchWindowController: FirstLaunchWindowController?
+    private var vocabularyWindowController: VocabularyWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.start()
         if FirstLaunchWindowController.shouldPresentAutomatically {
             showSetup()
         }
+    }
+
+    func showVocabulary() {
+        let controller = vocabularyWindowController ?? VocabularyWindowController(vocabulary: model.vocabulary)
+        vocabularyWindowController = controller
+        controller.present()
     }
 
     func showSetup() {

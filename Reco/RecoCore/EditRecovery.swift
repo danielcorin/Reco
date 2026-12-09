@@ -48,4 +48,3 @@ public enum EditRecovery {
         (String(context.before.suffix(anchorLength)), String(context.after.prefix(anchorLength)))
     }
 }
-

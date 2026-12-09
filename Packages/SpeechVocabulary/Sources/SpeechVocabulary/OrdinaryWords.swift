@@ -6,14 +6,21 @@ import Foundation
     import UIKit
 #endif
 
-/// Whether a word is in the system spelling dictionary. Learning skips swaps
+/// Whether a word is in the English spelling dictionary. Learning skips swaps
 /// between ordinary words ("their" → "there" depends on the sentence), and
 /// fixes in finished text skip heard spellings that are ordinary words.
+///
+/// English only: left to identify languages itself, the spell checker
+/// accepts any word from any dictionary it has, so "Gira" (Spanish) and
+/// "Nidi" (Italian) passed as ordinary.
 public enum OrdinaryWords {
     @MainActor
     public static func contains(_ word: String) -> Bool {
         #if canImport(AppKit)
-            let misspelled = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0)
+            var wordCount = 0
+            let misspelled = NSSpellChecker.shared.checkSpelling(
+                of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0,
+                wordCount: &wordCount)
             return misspelled.location == NSNotFound
         #elseif canImport(UIKit)
             let range = NSRange(location: 0, length: (word as NSString).length)

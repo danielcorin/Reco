@@ -24,18 +24,46 @@ final class HeardSpellingFixerTests: XCTestCase {
             ])
     }
 
-    func testSkipsOrdinaryHeardSpellingsAndCasing() throws {
-        let ordinary: Set<String> = ["cloud", "you map", "parakeet"]
+    func testSkipsSingleOrdinaryWordsAndCasingButAppliesPhrases() throws {
+        let ordinary: Set<String> = ["cloud", "you", "map", "parakeet", "rapper", "ratings"]
+        var vocabulary = try vocabulary()
+        try vocabulary.add("RapidRatings", heard: ["rapper ratings"])
         let result = HeardSpellingFixer.apply(
-            try vocabulary(), to: "The cloud, you map, a parakeet.",
-            isOrdinary: { ordinary.contains($0.lowercased()) })
-        XCTAssertEqual(result.text, "The cloud, you map, a parakeet.")
-        XCTAssertEqual(result.fixes, [])
+            vocabulary, to: "The cloud, you map, a parakeet, Rapper Ratings.",
+            isOrdinary: { spelling in
+                spelling.lowercased().split(separator: " ").allSatisfy { ordinary.contains(String($0)) }
+            })
+        XCTAssertEqual(result.text, "The cloud, UMAP, a parakeet, RapidRatings.")
+        XCTAssertEqual(
+            Set(result.fixes),
+            [
+                WordCorrection(heard: "you map", corrected: "UMAP"),
+                WordCorrection(heard: "rapper ratings", corrected: "RapidRatings"),
+            ])
     }
 
     func testLeavesTextWithoutMatchesAlone() throws {
         let result = HeardSpellingFixer.apply(try vocabulary(), to: "Nothing to fix here.")
         XCTAssertEqual(result.text, "Nothing to fix here.")
         XCTAssertTrue(result.fixes.isEmpty)
+    }
+
+    func testAppliesHyphenatedSpellingsLikePhrases() throws {
+        var vocabulary = Vocabulary()
+        try vocabulary.add("Cowork", heard: ["co-work"])
+        let result = HeardSpellingFixer.apply(
+            vocabulary, to: "Set up a co-work task.", isOrdinary: { _ in true })
+        XCTAssertEqual(result.text, "Set up a Cowork task.")
+    }
+}
+
+final class OrdinaryWordsTests: XCTestCase {
+    @MainActor
+    func testChecksEnglishOnly() {
+        XCTAssertTrue(OrdinaryWords.contains("their"))
+        XCTAssertTrue(OrdinaryWords.containsAll(of: "rapper ratings"))
+        // Spanish and invented words aren't ordinary English.
+        XCTAssertFalse(OrdinaryWords.contains("gira"))
+        XCTAssertFalse(OrdinaryWords.contains("clawd"))
     }
 }

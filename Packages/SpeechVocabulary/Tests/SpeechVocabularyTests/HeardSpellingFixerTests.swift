@@ -48,6 +48,30 @@ final class HeardSpellingFixerTests: XCTestCase {
         XCTAssertTrue(result.fixes.isEmpty)
     }
 
+    func testOneFixerAppliesToManyLinesAndScales() throws {
+        var vocabulary = try vocabulary()
+        for index in 0..<500 { try vocabulary.add("Term\(index)", heard: ["heard thing \(index)"]) }
+        let fixer = HeardSpellingFixer(vocabulary)
+        XCTAssertEqual(fixer.apply(to: "Ask clawd.").text, "Ask Claude.")
+        XCTAssertEqual(fixer.apply(to: "About heard thing 42 and umap.").text, "About Term42 and UMAP.")
+
+        let start = Date()
+        for _ in 0..<200 { _ = fixer.apply(to: "A typical line of a coaching transcript with nothing to fix in it.") }
+        // Generous for a debug build on a busy machine; it guards against
+        // going back to compiling every rule for every line.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3, "200 lines against 500 rules")
+    }
+
+    func testUncoveredTermsAreThoseReplacementCantFullyFix() throws {
+        var vocabulary = Vocabulary()
+        try vocabulary.add("Claude", heard: ["Clawd", "clod"])  // clod is ordinary: skipped
+        try vocabulary.add("Claude Code", heard: ["cloud code"])  // a phrase: covered
+        try vocabulary.add("Airbnb")  // nothing to replace
+        try vocabulary.add("Jira", heard: ["Gira"])  // covered
+        let fixer = HeardSpellingFixer(vocabulary, isOrdinary: { $0.lowercased() == "clod" })
+        XCTAssertEqual(fixer.uncoveredTerms, ["Claude", "Airbnb"])
+    }
+
     func testAppliesHyphenatedSpellingsLikePhrases() throws {
         var vocabulary = Vocabulary()
         try vocabulary.add("Cowork", heard: ["co-work"])

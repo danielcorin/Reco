@@ -633,7 +633,8 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    func transcribeCLIFile(_ url: URL) async throws -> String {
+    /// - Parameter nearby: words to listen for as if they were near the cursor.
+    func transcribeCLIFile(_ url: URL, nearby: [String] = []) async throws -> String {
         guard modelPreparationState == .ready else {
             throw RecordingCommandError("The transcription model is not ready. Check Reco’s menu and try again.")
         }
@@ -641,7 +642,7 @@ final class DictationCoordinator: ObservableObject {
         guard values?.isRegularFile == true, values?.isReadable == true else {
             throw RecordingCommandError("Audio file is missing or unreadable: \(url.path)")
         }
-        let terms = vocabulary.boostTerms(nearby: [])
+        let terms = vocabulary.boostTerms(nearby: nearby)
         let plan = Task { [booster] in await booster.plan(for: terms) }
         return try await withCheckedThrowingContinuation { continuation in
             transcriptionQueue.enqueue { [self] in
@@ -768,21 +769,30 @@ final class DictationCoordinator: ObservableObject {
 
     /// Reviews the previous insertion for corrections, then builds this
     /// recording's word list from the vocabulary and, for hotkey dictation,
-    /// the text around the cursor. Runs while the user is speaking.
+    /// the text around the cursor and the rest of the window. Runs while the
+    /// user is speaking: the window read happens off the main thread, within
+    /// `WindowText`'s time budget, and only the rescoring waits for it.
     private func prepareDictation(readingContext: Bool) {
         reviewPendingInsertion()
         var nearby: [String] = []
-        if readingContext, AXIsProcessTrusted(), let field = focusedUIElement(), !Self.isPasteOnly(field),
+        var windowRead: (field: AXUIElement, window: AXUIElement)?
+        if readingContext, AXIsProcessTrusted(), let field = focusedUIElement(), !Self.isPasteOnly(field) {
             let focused = FocusedText.capture(from: field, includeTitle: true)
-        {
-            nearby = ContextTerms.extract(
-                before: focused.context.before,
-                after: focused.context.after,
-                title: focused.windowTitle
-            )
+            nearby = NearbyTerms.field(focused, title: focused?.windowTitle)
+            if let window = WindowText.element(kAXWindowAttribute, of: field) {
+                windowRead = (field, window)
+            }
         }
-        let terms = vocabulary.boostTerms(nearby: nearby)
-        pendingPlan = Task { [booster] in await booster.plan(for: terms) }
+        pendingPlan = Task { [booster, vocabulary, nearby, windowRead] in
+            var terms = nearby
+            if let windowRead {
+                let walked = await Task.detached(priority: .userInitiated) {
+                    WindowText.read(around: windowRead.field, in: windowRead.window)
+                }.value
+                terms += NearbyTerms.window(walked, excluding: nearby)
+            }
+            return await booster.plan(for: vocabulary.boostTerms(nearby: terms))
+        }
     }
 
     /// Parakeet and, when there is a word list, the word-boosting model run

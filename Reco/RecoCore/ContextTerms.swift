@@ -7,19 +7,38 @@ import Foundation
 public enum ContextTerms {
     public static let defaultLimit = 20
 
+    /// The spelling similarity a word taken from nearby text needs before it
+    /// may replace what was heard. Similarity is one minus the edit distance
+    /// over the longer length, so a flat 0.9 demands an exact match for any
+    /// word of nine letters or fewer. A word of six letters or more may be
+    /// off by one letter ("Amarchy" → "Omarchy"); shorter words, where one
+    /// letter makes a different word, must match exactly apart from case and
+    /// spacing ("fluid audio" → "FluidAudio").
+    public static func minSimilarity(for term: String) -> Float {
+        let length = term.filter { $0.isLetter || $0.isNumber }.count
+        guard length >= 6 else { return 0.9 }
+        // Just under (n-1)/n, so float rounding never blocks a one-letter miss.
+        return min(0.9, Float(length - 1) / Float(length) - 0.001)
+    }
+
     /// Candidate terms, nearest to the cursor first.
+    ///
+    /// - Parameter isOrdinaryWord: whether a lowercase word is in the
+    ///   dictionary. When given, a lowercase word that isn't ("omarchy",
+    ///   "kubectl") is a candidate too.
     public static func extract(
         before: String,
         after: String,
         title: String? = nil,
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        isOrdinaryWord: ((String) -> Bool)? = nil
     ) -> [String] {
         // Nearest first: walk `before` backward from the cursor, then `after`
         // forward, then the window title.
         let ranked =
-            candidates(in: before).reversed()
-            + candidates(in: after)
-            + candidates(in: title ?? "")
+            candidates(in: before, isOrdinaryWord: isOrdinaryWord).reversed()
+            + candidates(in: after, isOrdinaryWord: isOrdinaryWord)
+            + candidates(in: title ?? "", isOrdinaryWord: isOrdinaryWord)
         var seen: Set<String> = []
         var result: [String] = []
         for term in ranked where seen.insert(term.lowercased()).inserted {
@@ -29,7 +48,7 @@ public enum ContextTerms {
         return result
     }
 
-    static func candidates(in text: String) -> [String] {
+    static func candidates(in text: String, isOrdinaryWord: ((String) -> Bool)? = nil) -> [String] {
         var result: [String] = []
         var current = ""
         // The last non-space character before the current word tells a
@@ -41,7 +60,9 @@ public enum ContextTerms {
             var word = current.trimmingCharacters(in: CharacterSet(charactersIn: "-'’_"))
             current = ""
             if word.hasSuffix("'s") || word.hasSuffix("’s") { word.removeLast(2) }
-            if isInteresting(word, sentenceInitial: startsSentence(precedingMark)) {
+            if isInteresting(word, sentenceInitial: startsSentence(precedingMark))
+                || isUncommonLowercase(word, isOrdinaryWord: isOrdinaryWord)
+            {
                 result.append(word)
             }
         }
@@ -74,7 +95,12 @@ public enum ContextTerms {
         let hasInnerUppercase = letters.dropFirst().contains(where: \.isUppercase)
 
         if base.contains("_") { return true }
-        if hasDigit { return letters.count >= 1 }
+        if hasDigit {
+            // H100, iOS18, 120Hz and gpt-4o, but not durations, sizes, or counts
+            // (29s, 12m, 10px, 256-world) or a lone letter on a number (s701).
+            if letters.contains(where: \.isUppercase) { return true }
+            return !base.first!.isNumber && letters.count >= 2
+        }
         // Acronyms (JSON, NASA) and inner capitals (FluidAudio, iPhone).
         if uppercaseCount == letters.count { return letters.count >= 3 }
         if hasInnerUppercase { return true }
@@ -83,6 +109,15 @@ public enum ContextTerms {
             return !commonCapitalized.contains(base)
         }
         return false
+    }
+
+    /// A lowercase word the dictionary doesn't know, checked only when there
+    /// is a dictionary to ask.
+    static func isUncommonLowercase(_ word: String, isOrdinaryWord: ((String) -> Bool)?) -> Bool {
+        guard let isOrdinaryWord, word.count >= 4, word.count <= 40,
+            word.allSatisfy({ $0.isLetter && $0.isLowercase })
+        else { return false }
+        return !isOrdinaryWord(word)
     }
 
     private static func startsSentence(_ preceding: Character?) -> Bool {

@@ -29,7 +29,7 @@ private struct Command {
     init(_ rawArguments: [String]) throws {
         json = rawArguments.contains("--json")
         let positional = rawArguments.filter { $0 != "--json" }
-        if let first = positional.first, ["record", "stop", "transcribe", "stats", "vocab"].contains(first) {
+        if let first = positional.first, ["record", "stop", "transcribe", "stats", "vocab", "context"].contains(first) {
             isTopLevelCommand = true
             action = first
             arguments = Array(positional.dropFirst())
@@ -91,6 +91,8 @@ private func run(_ command: Command) throws {
             try runStatsCommand(arguments: command.arguments, json: command.json)
         } else if command.action == "vocab" {
             try runVocabularyCommand(arguments: command.arguments, json: command.json)
+        } else if command.action == "context" {
+            try runContextCommand(arguments: command.arguments, json: command.json)
         } else {
             try runRecordingCommand(command.action, arguments: command.arguments, json: command.json)
         }
@@ -190,12 +192,13 @@ private let help = """
     Usage:
       reco record [--duration <seconds>] [--json]  Record and print the transcript
       reco stop [--json]                         Stop the active CLI recording
-      reco transcribe <audio-file> [--json]      Transcribe an existing audio file
+      reco transcribe <audio-file> [--context <app>] [--json]  Transcribe an existing audio file
       reco stats [--days <n>] [--json]          Print usage totals and daily counts
       reco vocab [list] [--json]                List vocabulary terms
       reco vocab add <word> [--heard <s>]...    Teach a word, optionally with misheard spellings
       reco vocab remove <word> [--heard <s>]... Remove a word, or only some heard spellings
       reco vocab path [--json]                  Print the vocabulary file path
+      reco context [--app <app>] [--web] [--tree] [--json]  Show the text Reco can read around an app's focused field
       reco config path [--json]                 Print the configuration file path
       reco config get <key> [--json]            Print one effective value
       reco config set <key> <value> [--json]    Persist an override
@@ -212,6 +215,8 @@ private let help = """
     reco stop acknowledges the stop; the original record command returns the text.
     transcribe reads a local audio file through the running Reco app and prints
     its transcript without changing the file, clipboard, or focused app.
+    --context also listens for the words in that app's window, as dictating
+    into it would (see context).
 
     stats prints lifetime transcription and word totals, then one row per day
     for the last 30 days (--days 0 prints totals only). It reads
@@ -223,6 +228,14 @@ private let help = """
     --heard spelling (what Reco wrote instead) makes that swap more likely.
     Reco also learns heard spellings from corrections you make after dictating.
     Quote phrases: reco vocab add "pull request" --heard "pool request".
+
+    context asks the running Reco what it can read around the focused field of
+    an app (the frontmost one, or --app with a pid, bundle ID, or name), without
+    bringing it forward: the text by the cursor, the visible text of the window
+    nearest the field first, the words each would add to dictation, and how long
+    the read took. Nothing is stored. --web first asks an Electron app to expose
+    its web content, which it otherwise hides (it stays exposed until the app
+    quits). --tree adds the window's raw element tree.
 
     Keys:
       hotkey                Global shortcut, for example control+e

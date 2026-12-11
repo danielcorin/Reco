@@ -17,11 +17,21 @@ unsigned build, unit tests); `scripts/publish-release.sh` wraps the shared `../t
 ## Context-aware dictation
 - Reads up to 300 characters around the cursor to fix casing, spacing, and trailing punctuation
   (`RecoCore/TranscriptFormatter.swift`), boosts words with FluidAudio CTC rescoring (Parakeet CTC 110M, shared model
-  cache) from the shared `~/.config/speech/vocabulary.toml` (`Packages/SpeechVocabulary`) plus names near the cursor, and learns `heard` spellings from edits to
+  cache) from the shared `~/.config/speech/vocabulary.toml` (`Packages/SpeechVocabulary`) plus names and uncommon words near the cursor, and learns `heard` spellings from edits to
   the last insertion (in memory only; skips swaps between ordinary dictionary words like their/there).
 - Keep FluidAudio's acoustic "spotter rescue" off: with nearby-text terms it replaced whole phrases with words never
   said, and a wrong word in the draft became a nearby term and was injected again.
-- Similarity floor 0.8 (0.9 for nearby-text terms, which also skip dictionary words); a real dictionary word is
+- Nearby words also come from the rest of the focused window (`Reco/WindowText.swift`): its visible text, read over
+  Accessibility outward from the field (siblings, then the parent's siblings), newest chat messages first, within
+  5000 characters and 200 ms, off the main thread while the user speaks. Field words come first; the window adds up
+  to 20. `reco context [--app X]` prints what an app exposes and which words dictation would take from it, and
+  `reco transcribe file --context X` transcribes with them (`--tree` dumps the raw element tree). When focus is on
+  something other than a text field (a browser's web area), its contents are read first. Chromium browsers build
+  the page tree on demand once a client reads the window; they reject `AXManualAccessibility` (Electron's switch,
+  `--web`) and don't implement `AXEnhancedUserInterface`, which Reco never sets anyway since it slows window managers.
+- Similarity floor 0.8. Nearby-text terms skip dictionary words and need a closer spelling: one letter off for words
+  of six letters or more, exact (apart from case and spacing) for shorter ones (`ContextTerms.minSimilarity`). A flat
+  0.9 meant exact for anything up to nine letters, so "Amarchy" never became "Omarchy". A real dictionary word is
   replaced only via a `heard` spelling. At FluidAudio's default 0.5, "Puerto Rico" became "Puerto Reco".
 - No LLM correction pass (latency); fixes apply optimistically and the menu's Vocabulary section can stop any of them.
 

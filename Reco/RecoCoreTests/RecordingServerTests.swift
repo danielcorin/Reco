@@ -68,8 +68,9 @@ final class RecordingServerTests: XCTestCase {
                 starts += 1
                 return UUID()
             },
-            transcribeFile: { receivedURL in
+            transcribeFile: { receivedURL, contextTarget in
                 XCTAssertEqual(receivedURL.path, audioURL.path)
+                XCTAssertEqual(contextTarget, "Mail")
                 return "First line.\nSecond line."
             },
             finishRecording: { _ in "unexpected" }
@@ -77,10 +78,40 @@ final class RecordingServerTests: XCTestCase {
         try server.start(at: url)
         let connection = try connect(url, command: "transcribe")
         try connection.send(audioURL.path)
+        try connection.send("Mail" as String?)
         let reply = try await connection.receiveAsync(RecordingReply.self)
         XCTAssertEqual(reply?.event, .completed)
         XCTAssertEqual(reply?.text, "First line.\nSecond line.")
         XCTAssertEqual(starts, 0)
+        withExtendedLifetime(server) {}
+    }
+
+    func testContextReturnsTheReportForTheNamedApp() async throws {
+        let url = socketURL()
+        var requests: [ContextRequest] = []
+        let server = RecordingServer(
+            startRecording: { UUID() },
+            inspectContext: { request in
+                requests.append(request)
+                return ContextReport(
+                    app: "Mail", bundleID: "com.example.mail", pid: 42, windowTitle: "Chat",
+                    focusedRole: "AXTextArea", ancestors: ["AXScrollArea", "AXWindow"],
+                    fieldBefore: "Compare it with", fieldAfter: "",
+                    segments: [ContextReport.Segment(ring: 2, role: "AXStaticText", text: "Omarchy is set up")],
+                    nodesVisited: 12, milliseconds: 3, stoppedBy: "finished",
+                    fieldTerms: [], windowTerms: ["Omarchy"]
+                )
+            },
+            finishRecording: { _ in "unexpected" }
+        )
+        try server.start(at: url)
+        let connection = try connect(url, command: "context")
+        try connection.send(ContextRequest(target: "Mail", enableWeb: true))
+        let reply = try await connection.receiveAsync(RecordingReply.self)
+        XCTAssertEqual(reply?.event, .completed)
+        XCTAssertEqual(reply?.context?.windowTerms, ["Omarchy"])
+        XCTAssertEqual(reply?.context?.segments.first?.ring, 2)
+        XCTAssertEqual(requests, [ContextRequest(target: "Mail", enableWeb: true)])
         withExtendedLifetime(server) {}
     }
 

@@ -24,10 +24,10 @@ nonisolated struct BoostTerm: Sendable, Equatable {
     var origin: BoostOrigin
 
     /// Words from nearby text were never confirmed by the user, so they need
-    /// a near-exact spelling: "fluid audio" → "FluidAudio" (0.91) passes,
-    /// "note" → "Notes" (0.8) doesn't.
+    /// a near-exact spelling: "fluid audio" → "FluidAudio" (0.91) and
+    /// "Amarchy" → "Omarchy" (0.86) pass, "note" → "Notes" (0.8) doesn't.
     var minSimilarity: Float? {
-        origin == .nearbyText ? VocabularyBooster.nearbyTextMinSimilarity : nil
+        origin == .nearbyText ? ContextTerms.minSimilarity(for: text) : nil
     }
 }
 
@@ -56,7 +56,6 @@ nonisolated struct BoostPlan: Sendable {
 /// which grow as Reco learns from corrections.
 actor VocabularyBooster {
     static let minSimilarity: Float = 0.8
-    static let nearbyTextMinSimilarity: Float = 0.9
     /// FluidAudio's "acoustic rescue" proposes a term wherever the audio
     /// loosely resembles it, regardless of `minSimilarity`. With terms taken
     /// from nearby text it replaced whole phrases with words never said

@@ -7,18 +7,27 @@ public final class RecordingServer {
     private var activeConnection: RecordingConnection?
     private let startRecording: @MainActor () async throws -> UUID
     private let finishRecording: @MainActor (UUID) async throws -> String
-    private let transcribeFile: @MainActor (URL) async throws -> String
+    private let transcribeFile: @MainActor (URL, String?) async throws -> String
+    private let inspectContext: @MainActor (ContextRequest) async throws -> ContextReport
 
+    /// - Parameter transcribeFile: transcribes an audio file, listening for the
+    ///   words in the named app's window when given one (as `reco context` would).
+    /// - Parameter inspectContext: reads the text around the focused field of
+    ///   the app a `ContextRequest` names.
     public init(
         startRecording: @escaping @MainActor () async throws -> UUID,
-        transcribeFile: @escaping @MainActor (URL) async throws -> String = { _ in
+        transcribeFile: @escaping @MainActor (URL, String?) async throws -> String = { _, _ in
             throw RecordingCommandError("File transcription is unavailable.")
+        },
+        inspectContext: @escaping @MainActor (ContextRequest) async throws -> ContextReport = { _ in
+            throw RecordingCommandError("Context inspection is unavailable.")
         },
         finishRecording: @escaping @MainActor (UUID) async throws -> String
     ) {
         self.startRecording = startRecording
         self.finishRecording = finishRecording
         self.transcribeFile = transcribeFile
+        self.inspectContext = inspectContext
     }
 
     public func start(at url: URL = RecordingConnection.socketURL) throws {
@@ -52,9 +61,18 @@ public final class RecordingServer {
                 else {
                     throw RecordingCommandError("A local audio file path is required.")
                 }
+                let contextTarget = try await connection.receiveAsync(String?.self) ?? nil
                 connection.setReadTimeout(seconds: 0)
-                let text = try await transcribeFile(URL(fileURLWithPath: path))
+                let text = try await transcribeFile(URL(fileURLWithPath: path), contextTarget)
                 try await connection.sendAsync(RecordingReply(event: .completed, text: text))
+            case "context":
+                connection.setReadTimeout(seconds: 5)
+                guard let request = try await connection.receiveAsync(ContextRequest.self) else {
+                    throw RecordingCommandError("An app to inspect is required.")
+                }
+                connection.setReadTimeout(seconds: 0)
+                let report = try await inspectContext(request)
+                try await connection.sendAsync(RecordingReply(event: .completed, context: report))
             default:
                 throw RecordingCommandError("Unknown recording command '\(command)'.")
             }

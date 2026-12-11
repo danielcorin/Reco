@@ -16,11 +16,14 @@ public struct RecordingReply: Codable, Sendable {
     public var event: Event
     public var text: String?
     public var message: String?
+    /// The reply to `context`.
+    public var context: ContextReport?
 
-    public init(event: Event, text: String? = nil, message: String? = nil) {
+    public init(event: Event, text: String? = nil, message: String? = nil, context: ContextReport? = nil) {
         self.event = event
         self.text = text
         self.message = message
+        self.context = context
     }
 }
 

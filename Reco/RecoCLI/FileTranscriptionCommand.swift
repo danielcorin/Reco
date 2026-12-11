@@ -6,10 +6,23 @@ private struct FileTranscriptOutput: Encodable {
 }
 
 func runFileTranscriptionCommand(arguments: [String], json: Bool) throws {
-    guard arguments.count == 1, !arguments[0].hasPrefix("-") else {
-        throw UsageError("transcribe requires one audio file path")
+    var path: String?
+    var contextTarget: String?
+    var remaining = arguments[...]
+    while let argument = remaining.popFirst() {
+        if argument == "--context" {
+            guard let value = remaining.popFirst(), !value.isEmpty else {
+                throw UsageError("transcribe --context requires a pid, bundle ID, or app name")
+            }
+            contextTarget = value
+        } else if path == nil, !argument.hasPrefix("-") {
+            path = argument
+        } else {
+            throw UsageError("transcribe requires one audio file path")
+        }
     }
-    let url = URL(fileURLWithPath: arguments[0]).standardizedFileURL
+    guard let path else { throw UsageError("transcribe requires one audio file path") }
+    let url = URL(fileURLWithPath: path).standardizedFileURL
     let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey])
     guard values?.isRegularFile == true, values?.isReadable == true else {
         throw RecordingCommandError("Audio file is missing or unreadable: \(url.path)")
@@ -29,6 +42,7 @@ func runFileTranscriptionCommand(arguments: [String], json: Bool) throws {
     connection.setReadTimeout(seconds: 30)
     try connection.send("transcribe")
     try connection.send(stagedURL.path)
+    try connection.send(contextTarget)
     connection.setReadTimeout(seconds: 0)
     guard let reply = try connection.receive(RecordingReply.self) else {
         throw RecordingCommandError("Reco disconnected before returning the transcript.")

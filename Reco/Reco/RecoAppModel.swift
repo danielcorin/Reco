@@ -56,7 +56,18 @@ final class RecoAppModel: ObservableObject {
         if recordingServer == nil {
             let server = RecordingServer(
                 startRecording: { [coordinator] in try await coordinator.startCLIRecording() },
-                transcribeFile: { [coordinator] url in try await coordinator.transcribeCLIFile(url) },
+                transcribeFile: { [coordinator, vocabulary] url, contextTarget in
+                    var nearby: [String] = []
+                    if let contextTarget {
+                        let report = try await ContextInspector.inspect(
+                            ContextRequest(target: contextTarget), vocabulary: vocabulary)
+                        nearby = report.fieldTerms + report.windowTerms
+                    }
+                    return try await coordinator.transcribeCLIFile(url, nearby: nearby)
+                },
+                inspectContext: { [vocabulary] request in
+                    try await ContextInspector.inspect(request, vocabulary: vocabulary)
+                },
                 finishRecording: { [coordinator] id in try await coordinator.finishCLIRecording(id) }
             )
             do {
